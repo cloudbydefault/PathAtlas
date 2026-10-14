@@ -1,0 +1,77 @@
+# Changelog
+
+## 0.2.3 — 2025-10-14
+
+### Fixed
+- Test host and smoke tests writing `PathAtlasExplorerSmoke-*` roots into real `~/Library/Application Support/PathAtlas` — tests now use isolated storage (`PathAtlasStoragePaths`).
+- Explorer infinite “Building file index…” for missing/invalid bookmarks — terminal error UI with reconnect, remove, and switch-root actions.
+- Explorer sidebar crash (`NSGenericException` constraint update during layout) caused by outline document sizing in `NSSplitView`/outline layout feedback loops.
+- Window growing past the screen when navigating Explorer/Overview (unbounded table/outline widths, ScrollView `GeometryReader` bars, excessive scene min width).
+- Explorer folder tree phantom grey rows (outline document height matched to row content via `ExplorerOutlineScrollView`).
+- Long filenames/paths truncating with tooltips instead of expanding layout.
+- Dock/Finder blank icon caused by `NSApp.applicationIconImage` override from a generic `NSWorkspace` placeholder — removed runtime override; use bundled `AppIcon.icns` only.
+
+### Added
+- `WindowLayoutPolicy`, `WindowSizeClampView`, and layout regression tests.
+- Inspector auto-collapse only when shrinking below a width threshold.
+
+## 0.2.2 — 2025-10-14
+
+### Added
+- Design system tokens, sidebar branding (logo, tagline, Workspace roots), and shared card/metric components.
+- Explorer split browser: folder tree + metadata table with integrated toolbar/breadcrumbs.
+- Inspector header, segmented Details/Distribution pane, and polished action grouping.
+- `scripts/sync-app-icon.sh`, `scripts/verify-app-icon.sh`, and icon verification integrated into `run-latest.sh`.
+- Runtime `AppIconRegistration` so Dock/app switcher resolve the bundle icon when launching the `.app`.
+- `docs/APP_ICON.md` — end-to-end icon pipeline and Dock cache recovery.
+
+### Changed
+- Overview and File Types use premium cards, materials, and consistent content backgrounds.
+- Main window sidebar width and section navigation layout refined.
+
+## 0.2.1 (patch 3) — 2025-10-14
+
+### Fixed
+- `run-latest.sh` no longer launches PathAtlas as a background shell job (SIGHUP on script exit). Uses `open -n` so the app stays running after Terminal returns.
+- Removed killing the app on inconclusive/failed Accessibility window-title checks.
+
+### Added
+- Debug launch log at `~/Library/Application Support/PathAtlas/last-launch.log` for script verification of build identifier and bundle path.
+
+## 0.2.1 (patch 2) — 2025-10-11
+
+### Fixed
+- Main window title no longer shows "Inspector" when Overview is selected (inspector `.navigationTitle` removed; section title on detail `NavigationStack` only).
+
+### Added
+- About PathAtlas sheet with version, build number, and auto-generated build identifier (git commit + UTC timestamp).
+- `scripts/run-latest.sh` — build, test, launch exact DerivedData binary, and verify runtime build line.
+
+## 0.2.1 — 2025-10-11
+
+### Fixed
+- Explorer outline expansion/selection (removed selection-triggered full reloads; stable outline item identity).
+- Shared navigation targets with pending reveal, back/forward history, and persisted explorer selection.
+- Overview and File Types deep linking into Explorer by indexed node ID.
+- Main window title vs inspector panel title; Copy Path in inspector and commands.
+- Custom AppIcon asset catalog integration.
+
+## 0.2.0 — 2025-10-11
+
+### Added
+- Persistent per-root SQLite file indexes for queryable navigation without rescanning.
+- Explorer with lazy NSOutlineView tree, search, sort, breadcrumbs, Reveal in Finder and Quick Look.
+- Overview dashboard with deduplicated workspace totals, root breakdown, extension chart and largest folders.
+- File Types view with per-root or deduplicated workspace scope and drill-down to Explorer.
+- Overlap-aware workspace aggregation to avoid double-counting nested roots.
+
+## 0.1.0 — 2025-10-11
+
+### Added
+- Native SwiftUI macOS application shell with NavigationSplitView sidebar and inspector.
+- Design tokens and reusable UI components (empty states, cards, status badges).
+- Multi-root workspace with security-scoped bookmark persistence.
+- Drag-and-drop and Open Panel import for folders and files.
+- Background metadata inventory scanner with cancellation and error reporting.
+- Overview root list with availability and scan state.
+- Unit tests for path utilities, overlap detection, and workspace persistence.

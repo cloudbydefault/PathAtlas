@@ -1,0 +1,620 @@
+import Foundation
+import Observation
+import os
+
+@MainActor
+@Observable
+final class WorkspaceModel {
+    private(set) var roots: [WorkspaceRootState] = []
+    var selectedRootID: UUID?
+    var selectedSection: AppSection = .overview
+    var inspectorPresented: Bool = true
+    private(set) var workspaceStats: WorkspaceAggregateStats = WorkspaceAggregateStats()
+    var explorer = ExplorerNavigationState()
+    private(set) var selectedIndexedNode: IndexedNodeRow?
+    private(set) var indexReadyRootIDs: Set<UUID> = []
+
+    private let persistence = WorkspacePersistence()
+    private let bookmarks = SecurityScopedBookmarkService()
+    private let indexStore = IndexStore()
+    private let indexBuilder = IndexBuildScanner()
+    private let logger = Logger(subsystem: "com.pathatlas.app", category: "workspace")
+
+    private var scanTasks: [UUID: Task<Void, Never>] = [:]
+    private var accessedURLs: [UUID: URL] = [:]
+    private var rootNodeIDs: [UUID: Int64] = [:]
+
+    init() {
+        Task { await loadPersistedWorkspace() }
+    }
+
+    var selectedRoot: WorkspaceRootState? {
+        guard let selectedRootID else { return nil }
+        return roots.first { $0.id == selectedRootID }
+    }
+
+    var explorerRootID: UUID? {
+        explorer.focusedRootID ?? selectedRootID ?? roots.first?.id
+    }
+
+    // MARK: - User actions
+
+    func addURLsFromOpenPanel(_ urls: [URL]) {
+        for url in urls {
+            addURL(url)
+        }
+    }
+
+    func addURL(_ url: URL) {
+        do {
+            let bookmarkData = try bookmarks.createBookmark(for: url)
+            let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            let displayName = url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent
+            let record = WorkspaceRootRecord(
+                displayName: displayName,
+                bookmarkData: bookmarkData,
+                isFileRoot: !isDirectory
+            )
+            appendRoot(record)
+        } catch {
+            logger.error("Failed to add URL: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    func removeRoot(id: UUID) {
+        cancelScan(for: id)
+        if let url = accessedURLs[id] {
+            bookmarks.stopAccess(for: url)
+            accessedURLs[id] = nil
+        }
+        Task {
+            try? await indexStore.removeIndex(for: id)
+        }
+        roots.removeAll { $0.id == id }
+        indexReadyRootIDs.remove(id)
+        rootNodeIDs[id] = nil
+        if selectedRootID == id {
+            selectedRootID = roots.first?.id
+        }
+        if explorer.focusedRootID == id {
+            explorer.focusedRootID = roots.first?.id
+        }
+        persist()
+        refreshOverlapWarnings()
+        Task { await refreshWorkspaceAggregates() }
+    }
+
+    func selectRoot(_ id: UUID?) {
+        selectedRootID = id
+        explorer.focusedRootID = id
+    }
+
+    func rescanSelectedRoot() {
+        guard let selectedRootID else { return }
+        rescanRoot(selectedRootID)
+    }
+
+    func rescanRoot(_ id: UUID) {
+        indexReadyRootIDs.remove(id)
+        startScan(for: id, forceRebuild: true)
+    }
+
+    func cancelScanForSelectedRoot() {
+        guard let selectedRootID else { return }
+        cancelScan(for: selectedRootID)
+    }
+
+    func cancelScan(for id: UUID) {
+        scanTasks[id]?.cancel()
+        scanTasks[id] = nil
+        updateRoot(id) { state in
+            if state.scanPhase.isActive {
+                state.scanPhase = .cancelled
+            }
+        }
+    }
+
+    func refreshWorkspaceAggregates() async {
+        do {
+            workspaceStats = try await WorkspaceAggregateCalculator.compute(roots: roots, indexStore: indexStore)
+        } catch {
+            logger.error("Aggregate refresh failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    // MARK: - Explorer
+
+    func setExplorerSort(_ order: ExplorerSortOrder) {
+        explorer.sortOrder = order
+    }
+
+    func updateExplorerSearch(_ query: String) {
+        explorer.searchQuery = query
+        explorer.isSearching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard explorer.isSearching, let rootID = explorerRootID else {
+            explorer.searchResults = []
+            return
+        }
+        Task {
+            await runExplorerSearch(rootID: rootID, query: query)
+        }
+    }
+
+    private func runExplorerSearch(rootID: UUID, query: String) async {
+        do {
+            let db = try await indexStore.database(for: rootID)
+            let results = try await db.search(query: query)
+            explorer.searchResults = results
+        } catch {
+            logger.error("Search failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    func selectIndexedNode(
+        _ node: IndexedNodeRow?,
+        pushHistory: Bool = false,
+        revealInOutline: Bool = true
+    ) {
+        if pushHistory, let current = selectedIndexedNode {
+            let target = ExplorerNavigationTarget(rootID: current.rootID, nodeID: current.id)
+            if explorer.backStack.last != target {
+                explorer.backStack.append(target)
+                explorer.forwardStack.removeAll()
+            }
+        }
+
+        selectedIndexedNode = node
+        explorer.selectedNodeID = node?.id
+        if let node {
+            selectedRootID = node.rootID
+            explorer.focusedRootID = node.rootID
+        }
+
+        if revealInOutline, let node {
+            explorer.pendingOutlineReveal = ExplorerNavigationTarget(rootID: node.rootID, nodeID: node.id)
+        }
+        persistExplorerSelection()
+    }
+
+    func recordExplorerNavigation(to node: IndexedNodeRow, pushHistory: Bool) {
+        selectIndexedNode(node, pushHistory: pushHistory, revealInOutline: false)
+        explorer.pendingOutlineReveal = ExplorerNavigationTarget(rootID: node.rootID, nodeID: node.id)
+        persistExplorerSelection()
+    }
+
+    func navigateToNode(id: Int64, rootID: UUID, pushHistory: Bool = true) async {
+        do {
+            let db = try await indexStore.database(for: rootID)
+            guard let node = try await db.node(id: id) else { return }
+
+            if pushHistory, let current = selectedIndexedNode {
+                let currentTarget = ExplorerNavigationTarget(rootID: current.rootID, nodeID: current.id)
+                if currentTarget.rootID != rootID || currentTarget.nodeID != id {
+                    explorer.backStack.append(currentTarget)
+                    explorer.forwardStack.removeAll()
+                }
+            }
+
+            selectedSection = .explorer
+            explorer.focusedRootID = rootID
+            selectedRootID = rootID
+            explorer.isSearching = false
+            explorer.searchQuery = ""
+            explorer.extensionFilter = nil
+
+            let chain = try await db.ancestorChain(of: id)
+            let expandIDs = IndexNavigationPlanner.expansionAncestorIDs(in: chain, targetID: id)
+            for ancestorID in expandIDs {
+                explorer.expandedNodeIDs.insert(ancestorID)
+            }
+            if node.kind == .directory || node.kind == .package {
+                explorer.expandedNodeIDs.insert(node.id)
+            }
+
+            selectedIndexedNode = node
+            explorer.selectedNodeID = node.id
+            explorer.pendingOutlineReveal = ExplorerNavigationTarget(rootID: rootID, nodeID: id)
+            persistExplorerSelection()
+        } catch {
+            logger.error("Navigation failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    func navigateToIndexedFolder(_ folder: LargestFolderRow) async {
+        await navigateToNode(id: folder.id, rootID: folder.rootID)
+    }
+
+    func explorerGoBack() async {
+        guard let target = explorer.backStack.popLast() else { return }
+        if let current = selectedIndexedNode {
+            explorer.forwardStack.append(ExplorerNavigationTarget(rootID: current.rootID, nodeID: current.id))
+        }
+        await navigateToNode(id: target.nodeID, rootID: target.rootID, pushHistory: false)
+    }
+
+    func explorerGoForward() async {
+        guard let target = explorer.forwardStack.popLast() else { return }
+        if let current = selectedIndexedNode {
+            explorer.backStack.append(ExplorerNavigationTarget(rootID: current.rootID, nodeID: current.id))
+        }
+        await navigateToNode(id: target.nodeID, rootID: target.rootID, pushHistory: false)
+    }
+
+    func openExtensionInExplorer(extension ext: String, scope: ExtensionFilterScope) {
+        selectedSection = .explorer
+        explorer.extensionFilter = ext
+        explorer.extensionFilterScope = scope
+        explorer.searchQuery = ""
+        explorer.isSearching = false
+        switch scope {
+        case .root(let id):
+            explorer.focusedRootID = id
+            selectedRootID = id
+        case .workspace:
+            break
+        }
+    }
+
+    func children(for nodeID: Int64, rootID: UUID) async -> [IndexedNodeRow] {
+        do {
+            let db = try await indexStore.database(for: rootID)
+            return try await db.children(of: nodeID, sort: explorer.sortOrder)
+        } catch {
+            logger.error("Child fetch failed: \(error.localizedDescription, privacy: .public)")
+            return []
+        }
+    }
+
+    func rootIndexNodeID(for rootID: UUID) async -> Int64? {
+        if let cached = rootNodeIDs[rootID] { return cached }
+        do {
+            let db = try await indexStore.database(for: rootID)
+            let id = try await db.rootNodeID()
+            if let id { rootNodeIDs[rootID] = id }
+            return id
+        } catch {
+            return nil
+        }
+    }
+
+    func indexedNode(id: Int64, rootID: UUID) async -> IndexedNodeRow? {
+        do {
+            let db = try await indexStore.database(for: rootID)
+            return try await db.node(id: id)
+        } catch {
+            return nil
+        }
+    }
+
+    func extensionAggregates(for rootID: UUID?) async -> [ExtensionAggregateRow] {
+        guard let rootID else { return workspaceStats.extensionDistribution }
+        do {
+            let db = try await indexStore.database(for: rootID)
+            return try await db.extensionAggregates()
+        } catch {
+            logger.error("Extension aggregate failed: \(error.localizedDescription, privacy: .public)")
+            return []
+        }
+    }
+
+    func breadcrumbChain(for nodeID: Int64, rootID: UUID) async -> [IndexedNodeRow] {
+        do {
+            let db = try await indexStore.database(for: rootID)
+            return try await db.ancestorChain(of: nodeID)
+        } catch {
+            return []
+        }
+    }
+
+    func filesForExtension(_ ext: String, rootID: UUID) async -> [IndexedNodeRow] {
+        do {
+            let db = try await indexStore.database(for: rootID)
+            return try await db.files(withExtension: ext)
+        } catch {
+            return []
+        }
+    }
+
+    func filesForExtensionWorkspaceWide(_ ext: String) async -> [IndexedNodeRow] {
+        var merged: [IndexedNodeRow] = []
+        var seenPaths = Set<String>()
+        let rootPaths: [(id: UUID, path: String)] = roots.compactMap { root in
+            guard indexReadyRootIDs.contains(root.id), let path = root.resolvedPath else { return nil }
+            return (root.id, PathUtilities.normalizedPath(path))
+        }
+
+        for root in roots where indexReadyRootIDs.contains(root.id) {
+            let files = await filesForExtension(ext, rootID: root.id)
+            for file in files {
+                let path = PathUtilities.normalizedPath(file.absolutePath)
+                guard let owner = IndexNavigationPlanner.rootID(forAbsolutePath: path, roots: rootPaths),
+                      owner == root.id else { continue }
+                if seenPaths.insert(path).inserted {
+                    merged.append(file)
+                }
+            }
+        }
+        return merged.sorted { $0.logicalSize > $1.logicalSize }
+    }
+
+    // MARK: - Persistence
+
+    func loadPersistedWorkspace() async {
+        do {
+            let snapshot = try persistence.load()
+            roots = []
+            for record in snapshot.roots {
+                appendRoot(record, shouldPersist: false, startScanImmediately: false)
+            }
+            persist()
+            refreshOverlapWarnings()
+            for root in roots where root.availability == .available {
+                await attachExistingIndexIfAvailable(for: root.id)
+            }
+            await refreshWorkspaceAggregates()
+            restoreExplorerSelection(from: snapshot.explorerSelection)
+        } catch {
+            logger.error("Load failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func persist() {
+        let snapshot = WorkspaceSnapshot(
+            roots: roots.map(\.record),
+            explorerSelection: currentExplorerSelection()
+        )
+        do {
+            try persistence.save(snapshot)
+        } catch {
+            logger.error("Save failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func persistExplorerSelection() {
+        persist()
+    }
+
+    private func currentExplorerSelection() -> PersistedExplorerSelection {
+        PersistedExplorerSelection(
+            focusedRootID: explorer.focusedRootID,
+            selectedNodeID: explorer.selectedNodeID,
+            expandedNodeIDs: Array(explorer.expandedNodeIDs)
+        )
+    }
+
+    private func restoreExplorerSelection(from persisted: PersistedExplorerSelection?) {
+        guard let persisted else { return }
+        explorer.focusedRootID = persisted.focusedRootID
+        explorer.expandedNodeIDs = Set(persisted.expandedNodeIDs)
+        if let selectedNodeID = persisted.selectedNodeID,
+           let rootID = persisted.focusedRootID {
+            explorer.selectedNodeID = selectedNodeID
+            explorer.pendingOutlineReveal = ExplorerNavigationTarget(rootID: rootID, nodeID: selectedNodeID)
+            Task {
+                let db = try? await indexStore.database(for: rootID)
+                if let node = try? await db?.node(id: selectedNodeID) {
+                    selectedIndexedNode = node
+                    selectedRootID = rootID
+                }
+            }
+        }
+    }
+
+    // MARK: - Roots
+
+    private func appendRoot(
+        _ record: WorkspaceRootRecord,
+        shouldPersist: Bool = true,
+        startScanImmediately: Bool = true
+    ) {
+        if roots.contains(where: { $0.id == record.id }) { return }
+
+        var state = WorkspaceRootState(record: record)
+        state = resolveAvailability(for: state)
+        roots.append(state)
+        if selectedRootID == nil {
+            selectedRootID = state.id
+        }
+        if explorer.focusedRootID == nil {
+            explorer.focusedRootID = state.id
+        }
+        if shouldPersist {
+            persist()
+        }
+        refreshOverlapWarnings()
+        if startScanImmediately, state.availability == .available {
+            startScan(for: state.id, forceRebuild: false)
+        }
+    }
+
+    private func resolveAvailability(for state: WorkspaceRootState) -> WorkspaceRootState {
+        var updated = state
+        do {
+            let resolved = try bookmarks.resolveBookmark(state.record.bookmarkData)
+            updated.resolvedPath = resolved.path
+            accessedURLs[state.id] = resolved.url
+
+            var isDirectory: ObjCBool = false
+            let exists = FileManager.default.fileExists(atPath: resolved.path, isDirectory: &isDirectory)
+            if !exists {
+                updated.availability = .missing
+            } else if state.record.isFileRoot && isDirectory.boolValue {
+                updated.availability = .notDirectory
+            } else if !state.record.isFileRoot && !isDirectory.boolValue {
+                updated.availability = .notDirectory
+            } else if !FileManager.default.isReadableFile(atPath: resolved.path) {
+                updated.availability = .accessDenied
+            } else {
+                updated.availability = .available
+            }
+        } catch {
+            updated.availability = .missing
+            updated.lastErrorMessage = error.localizedDescription
+        }
+
+        if updated.availability != .available {
+            let message = updated.lastErrorMessage ?? updated.availability.displayName
+            if !updated.scanPhase.isActive {
+                updated.scanPhase = .failed(message: message)
+            }
+        }
+        return updated
+    }
+
+    private func updateRoot(_ id: UUID, _ mutate: (inout WorkspaceRootState) -> Void) {
+        guard let index = roots.firstIndex(where: { $0.id == id }) else { return }
+        mutate(&roots[index])
+    }
+
+    private func attachExistingIndexIfAvailable(for rootID: UUID) async {
+        guard let root = roots.first(where: { $0.id == rootID }), root.availability == .available else {
+            return
+        }
+        do {
+            if try await indexStore.hasPersistedIndex(for: rootID) {
+                let db = try await indexStore.database(for: rootID)
+                let inventory = try await db.inventorySummary()
+                rootNodeIDs[rootID] = try await db.rootNodeID()
+                indexReadyRootIDs.insert(rootID)
+                updateRoot(rootID) {
+                    $0.inventory = inventory
+                    $0.scanPhase = .completed
+                }
+            } else {
+                startScan(for: rootID, forceRebuild: true)
+            }
+        } catch {
+            updateRoot(rootID) {
+                $0.scanPhase = .failed(message: error.localizedDescription)
+                $0.lastErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    /// Re-grant access to a root whose bookmark is stale or missing (same root id).
+    func reconnectRoot(id: UUID, url: URL) {
+        guard let index = roots.firstIndex(where: { $0.id == id }) else { return }
+        do {
+            let bookmarkData = try bookmarks.createBookmark(for: url)
+            let old = roots[index]
+            let displayName = url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent
+            let newRecord = WorkspaceRootRecord(
+                id: old.record.id,
+                displayName: displayName,
+                bookmarkData: bookmarkData,
+                addedAt: old.record.addedAt,
+                isFileRoot: old.record.isFileRoot
+            )
+            var refreshed = resolveAvailability(for: WorkspaceRootState(record: newRecord))
+            refreshed.scanPhase = .idle
+            refreshed.lastErrorMessage = nil
+            roots[index] = refreshed
+            if let path = refreshed.resolvedPath {
+                accessedURLs[id] = URL(fileURLWithPath: path)
+            }
+            persist()
+            refreshOverlapWarnings()
+            startScan(for: id, forceRebuild: true)
+        } catch {
+            updateRoot(id) {
+                $0.lastErrorMessage = error.localizedDescription
+                $0.scanPhase = .failed(message: error.localizedDescription)
+            }
+        }
+    }
+
+    func reconnectRootViaOpenPanel(id: UUID) {
+        let urls = FolderPickerService.pickFilesAndFolders()
+        guard let url = urls.first else { return }
+        reconnectRoot(id: id, url: url)
+    }
+
+    // MARK: - Scanning / indexing
+
+    private func startScan(for id: UUID, forceRebuild: Bool) {
+        guard let index = roots.firstIndex(where: { $0.id == id }) else { return }
+        let root = roots[index]
+        guard root.availability == .available else { return }
+        guard let url = accessedURLs[id] else { return }
+
+        if !forceRebuild, indexReadyRootIDs.contains(id) {
+            return
+        }
+
+        cancelScan(for: id)
+        updateRoot(id) { state in
+            state.scanPhase = .queued
+            state.lastErrorMessage = nil
+        }
+
+        let rootID = id
+        let isFileRoot = root.record.isFileRoot
+        let displayName = root.record.displayName
+
+        scanTasks[id] = Task { [weak self] in
+            guard let self else { return }
+            await self.runIndexBuild(rootID: rootID, url: url, isFileRoot: isFileRoot, displayName: displayName)
+        }
+    }
+
+    private func runIndexBuild(rootID: UUID, url: URL, isFileRoot: Bool, displayName: String) async {
+        updateRoot(rootID) { $0.scanPhase = .scanning(itemsVisited: 0, progressHint: nil) }
+
+        do {
+            let db = try await indexStore.database(for: rootID)
+            let result = try await indexBuilder.buildIndex(
+                rootURL: url,
+                rootID: rootID,
+                rootDisplayName: displayName,
+                isFileRoot: isFileRoot,
+                database: db
+            ) { visited, hint in
+                Task { @MainActor [weak self] in
+                    self?.updateRoot(rootID) {
+                        $0.scanPhase = .scanning(itemsVisited: visited, progressHint: hint)
+                    }
+                }
+            }
+            rootNodeIDs[rootID] = result.rootNodeID
+            indexReadyRootIDs.insert(rootID)
+            updateRoot(rootID) {
+                $0.inventory = result.inventory
+                $0.scanPhase = .completed
+            }
+            await refreshWorkspaceAggregates()
+        } catch is CancellationError {
+            updateRoot(rootID) { $0.scanPhase = .cancelled }
+        } catch let error as FileInventoryScanError {
+            updateRoot(rootID) {
+                $0.scanPhase = .failed(message: error.localizedDescription)
+                $0.lastErrorMessage = error.localizedDescription
+            }
+        } catch {
+            updateRoot(rootID) {
+                $0.scanPhase = .failed(message: error.localizedDescription)
+                $0.lastErrorMessage = error.localizedDescription
+            }
+        }
+
+        scanTasks[rootID] = nil
+    }
+
+    private func refreshOverlapWarnings() {
+        let descriptors = roots.compactMap { root -> RootPathDescriptor? in
+            guard let path = root.resolvedPath else { return nil }
+            return RootPathDescriptor(id: root.id, path: path)
+        }
+        let overlaps = OverlapDetector.findOverlaps(in: descriptors)
+        let pathMap = Dictionary(uniqueKeysWithValues: descriptors.map { ($0.id, $0.path) })
+
+        for index in roots.indices {
+            roots[index].overlapWarning = nil
+        }
+
+        for overlap in overlaps {
+            let message = OverlapDetector.warningMessage(for: overlap, paths: pathMap)
+            updateRoot(overlap.rootA) { $0.overlapWarning = message }
+            updateRoot(overlap.rootB) { $0.overlapWarning = message }
+        }
+    }
+}

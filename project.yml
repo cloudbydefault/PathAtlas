@@ -1,0 +1,78 @@
+name: PathAtlas
+options:
+  bundleIdPrefix: com.pathatlas
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "15.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+targets:
+  PathAtlas:
+    type: application
+    platform: macOS
+    sources:
+      - path: PathAtlas
+        excludes:
+          - "**/*.entitlements"
+    preBuildScripts:
+      - name: Generate Build Info
+        basedOnDependencyAnalysis: false
+        script: |
+          /bin/bash "${SRCROOT}/scripts/generate-build-info.sh"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pathatlas.app
+        PRODUCT_NAME: PathAtlas
+        CODE_SIGN_ENTITLEMENTS: PathAtlas/PathAtlas.entitlements
+        ENABLE_HARDENED_RUNTIME: YES
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: PathAtlas
+        INFOPLIST_KEY_LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        INFOPLIST_KEY_NSHumanReadableCopyright: "Copyright © 2025 PathAtlas"
+        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.2.3"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
+        INFOPLIST_KEY_CFBundleIconName: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        OTHER_LDFLAGS: "-lsqlite3"
+    entitlements:
+      path: PathAtlas/PathAtlas.entitlements
+  PathAtlasTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - PathAtlasTests
+    dependencies:
+      - target: PathAtlas
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.pathatlas.app.tests
+  PathAtlasUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - PathAtlasUITests
+    dependencies:
+      - target: PathAtlas
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.pathatlas.app.uitests
+        TEST_TARGET_NAME: PathAtlas
+
+schemes:
+  PathAtlas:
+    build:
+      targets:
+        PathAtlas: all
+    test:
+      targets:
+        - PathAtlasTests
+        - PathAtlasUITests
+      gatherCoverageData: false

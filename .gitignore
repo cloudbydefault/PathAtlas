@@ -1,0 +1,8 @@
+PathAtlas/App/BuildInfo.generated.swift
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+.DS_Store
+PathAtlas.xcodeproj/
+*.xcresult
