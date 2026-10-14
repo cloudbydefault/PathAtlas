@@ -25,6 +25,11 @@ final class WorkspaceModel {
     private(set) var aiAskPhase: AIGenerationPhase = .idle
     private(set) var aiExplanation: ValidatedFolderAIInterpretation?
     private(set) var aiAnswer: ValidatedFolderAIAnswer?
+    var comparisonSideA = ComparisonSideSelection()
+    var comparisonSideB = ComparisonSideSelection()
+    private(set) var comparisonPhase: ComparisonPhase = .idle
+    private(set) var comparisonResult: DirectoryComparisonResult?
+    private(set) var comparisonProgressMessage: String = ""
 
     private let persistence = WorkspacePersistence()
     private let bookmarks = SecurityScopedBookmarkService()
@@ -37,6 +42,7 @@ final class WorkspaceModel {
     private var deepScanTask: Task<Void, Never>?
     private var aiExplainTask: Task<Void, Never>?
     private var aiAskTask: Task<Void, Never>?
+    private var comparisonTask: Task<Void, Never>?
     private var intelligenceTargetNodeID: Int64?
     private var intelligenceTargetRootID: UUID?
     private var aiContextKey: String?
@@ -555,6 +561,146 @@ final class WorkspaceModel {
         aiContextTargetKey
     }
 
+    // MARK: - Compare
+
+    var indexedRootsForComparison: [WorkspaceRootState] {
+        roots.filter { indexReadyRootIDs.contains($0.id) && $0.scanPhase == .completed }
+    }
+
+    func setComparisonSideAFromExplorer() {
+        applyExplorerSelection(to: &comparisonSideA)
+    }
+
+    func setComparisonSideBFromExplorer() {
+        applyExplorerSelection(to: &comparisonSideB)
+    }
+
+    private func applyExplorerSelection(to side: inout ComparisonSideSelection) {
+        guard let node = selectedIndexedNode,
+              node.kind == .directory || node.kind == .package else { return }
+        side.rootID = node.rootID
+        side.nodeID = node.id
+        side.folderLabel = node.relativePath.isEmpty ? node.name : node.relativePath
+    }
+
+    func runDirectoryComparison() {
+        comparisonTask?.cancel()
+        comparisonResult = nil
+        comparisonPhase = .running(progress: 0, message: "Preparing…")
+        comparisonProgressMessage = "Preparing…"
+
+        comparisonTask = Task { [weak self] in
+            guard let self else { return }
+            await self.executeDirectoryComparison()
+        }
+    }
+
+    func cancelDirectoryComparison() {
+        comparisonTask?.cancel()
+        comparisonTask = nil
+        Task { await DirectoryComparisonService.shared.cancelActiveComparison() }
+        if case .running = comparisonPhase {
+            comparisonPhase = .cancelled
+        }
+    }
+
+    func comparisonRevealInFinder(side: ComparisonTableSide, row: ComparisonRow) {
+        let reference: ComparisonNodeReference?
+        switch side {
+        case .a: reference = row.sideA
+        case .b: reference = row.sideB
+        }
+        guard let reference else { return }
+        FinderRevealService.reveal(path: reference.absolutePath)
+    }
+
+    func comparisonOpenInExplorer(side: ComparisonTableSide, row: ComparisonRow) async {
+        let reference: ComparisonNodeReference?
+        switch side {
+        case .a: reference = row.sideA
+        case .b: reference = row.sideB
+        }
+        guard let reference else { return }
+        await navigateToNode(id: reference.nodeID, rootID: reference.rootID)
+    }
+
+    private func executeDirectoryComparison() async {
+        do {
+            guard let sideA = try await buildComparisonSide(from: comparisonSideA, label: "A"),
+                  let sideB = try await buildComparisonSide(from: comparisonSideB, label: "B") else {
+                comparisonPhase = .failed(message: "Select an indexed folder for both Side A and Side B.")
+                return
+            }
+
+            let request = DirectoryComparisonRequest(sideA: sideA, sideB: sideB)
+            let result = try await DirectoryComparisonService.shared.compare(
+                request: request,
+                indexStore: indexStore
+            ) { progress, message in
+                Task { @MainActor in
+                    self.comparisonPhase = .running(progress: progress, message: message)
+                    self.comparisonProgressMessage = message
+                }
+            }
+            comparisonResult = result
+            comparisonPhase = .complete
+            comparisonProgressMessage = ""
+        } catch is CancellationError {
+            comparisonPhase = .cancelled
+            comparisonProgressMessage = ""
+        } catch {
+            comparisonPhase = .failed(message: error.localizedDescription)
+            comparisonProgressMessage = ""
+        }
+        comparisonTask = nil
+    }
+
+    private func buildComparisonSide(from selection: ComparisonSideSelection, label: String) async throws -> DirectoryComparisonSide? {
+        guard let rootID = selection.rootID, let nodeID = selection.nodeID else { return nil }
+        guard let root = roots.first(where: { $0.id == rootID }) else {
+            throw DirectoryComparisonError.missingIndex("Side \(label)")
+        }
+        let db = try await indexStore.database(for: rootID)
+        guard let node = try await db.node(id: nodeID) else {
+            throw DirectoryComparisonError.sideNotReady(selection.folderLabel.isEmpty ? root.record.displayName : selection.folderLabel)
+        }
+        guard node.kind == .directory || node.kind == .package else {
+            throw DirectoryComparisonError.sideNotReady("Side \(label) must be a folder")
+        }
+        let token = try await db.indexBuildToken()
+        let indexComplete = indexReadyRootIDs.contains(rootID) && root.scanPhase == .completed
+        let folderName = selection.folderLabel.isEmpty
+            ? (node.relativePath.isEmpty ? root.record.displayName : node.relativePath)
+            : selection.folderLabel
+        return DirectoryComparisonSide(
+            rootID: rootID,
+            nodeID: nodeID,
+            rootDisplayName: root.record.displayName,
+            folderDisplayName: folderName,
+            anchorRelativePath: node.relativePath,
+            indexBuildToken: token,
+            scanPhaseSummary: root.scanPhase.displayName,
+            availabilitySummary: root.availability.displayName,
+            indexIsComplete: indexComplete
+        )
+    }
+
+    func searchComparisonFolders(rootID: UUID, query: String) async -> [IndexedNodeRow] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            let db = try await indexStore.database(for: rootID)
+            if trimmed.isEmpty {
+                guard let rootNodeID = try await db.rootNodeID(),
+                      let rootNode = try await db.node(id: rootNodeID) else { return [] }
+                return [rootNode]
+            }
+            let hits = try await db.search(query: trimmed, limit: 40)
+            return hits.filter { $0.kind == .directory || $0.kind == .package }
+        } catch {
+            return []
+        }
+    }
+
     func openExtensionInExplorer(extension ext: String, scope: ExtensionFilterScope) {
         selectedSection = .explorer
         explorer.extensionFilter = ext
@@ -901,6 +1047,7 @@ final class WorkspaceModel {
                 $0.scanPhase = .completed
             }
             try? await FolderIntelligenceService.shared.purgeCache(for: rootID)
+            await DirectoryComparisonService.shared.invalidateCache(forRootID: rootID)
             await refreshWorkspaceAggregates()
             refreshFolderIntelligenceAnalysis()
         } catch is CancellationError {

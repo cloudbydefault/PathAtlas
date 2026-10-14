@@ -64,6 +64,8 @@ struct MainWindowView: View {
             FileTypesView()
         case .intelligence:
             IntelligenceView()
+        case .compare:
+            CompareView()
         default:
             UnavailableSectionView(section: workspaceModel.selectedSection)
         }

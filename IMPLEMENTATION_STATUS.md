@@ -1,6 +1,16 @@
 # PathAtlas Implementation Status
 
-## v0.5.1 (current)
+## v0.6.0 (current)
+
+| Area | Status |
+|------|--------|
+| Directory comparison engine (SQLite metadata, relative paths) | Done |
+| Compare UI (filters, pagination, A/B stats, Explorer/Finder) | Done |
+| Comparison cache + invalidation on rescan | Done |
+| `DirectoryComparisonTests` incl. 10k perf fixture | Done |
+| User UAT on real multi-root compares | **Pending your confirmation** |
+
+## v0.5.1
 
 | Area | Status |
 |------|--------|
@@ -8,7 +18,6 @@
 | Context overflow detection + one bounded retry (fresh session) | Done |
 | Separate Explain / Ask UI phases + sampling disclosure | Done |
 | `FolderAIContextBudgetTests` + opt-in `FoundationModelsLiveTests` | Done |
-| Real-folder UAT (100+ Deep Scan docs) | **Pending your confirmation** |
 
 ## v0.5.0
 
@@ -59,7 +68,7 @@
 | Overview / File Types visual polish | Done |
 | Inspector tabs (Details / Distribution) | Done |
 | Intelligence / Foundation Models | Rule-based v0.3; FM planned later |
-| Compare | Planned |
+| Compare | Done (v0.6) |
 | Reports export | Planned |
 
 ## v0.2.x (retained)

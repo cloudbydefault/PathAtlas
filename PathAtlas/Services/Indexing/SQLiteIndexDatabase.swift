@@ -525,6 +525,69 @@ actor SQLiteIndexDatabase {
         return try ids.compactMap { try node(id: $0) }
     }
 
+    struct ComparisonSubtreeRecord: Sendable {
+        let id: Int64
+        let relativePath: String
+        let absolutePath: String
+        let name: String
+        let kind: IndexedNodeKind
+        let logicalSize: Int64
+        let allocatedSize: Int64
+        let modificationDate: Date?
+        let fileExtension: String?
+    }
+
+    /// Streams indexed entries under `anchorNodeID` for directory comparison (metadata only).
+    func forEachComparisonSubtreeRecord(
+        under anchorNodeID: Int64,
+        batchSize: Int = 512,
+        handler: (ComparisonSubtreeRecord) throws -> Void
+    ) throws {
+        try open()
+        let sql = """
+        WITH RECURSIVE subtree(id) AS (
+            SELECT ?
+            UNION ALL
+            SELECT n.id FROM nodes n
+            INNER JOIN subtree s ON n.parent_id = s.id
+            WHERE n.root_id = ?
+        )
+        SELECT id, relative_path, absolute_path, name, kind, logical_size, allocated_size, modification_date, extension
+        FROM nodes
+        WHERE root_id = ? AND id IN (SELECT id FROM subtree) AND id != ?
+        ORDER BY relative_path COLLATE NOCASE;
+        """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw IndexDatabaseError.prepareFailed(errorMessage)
+        }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int64(statement, 1, anchorNodeID)
+        SQLiteHelpers.bindText(statement, 2, rootID.uuidString)
+        SQLiteHelpers.bindText(statement, 3, rootID.uuidString)
+        sqlite3_bind_int64(statement, 4, anchorNodeID)
+
+        var processed = 0
+        while sqlite3_step(statement) == SQLITE_ROW {
+            let record = ComparisonSubtreeRecord(
+                id: sqlite3_column_int64(statement, 0),
+                relativePath: SQLiteHelpers.stringColumn(statement, 1),
+                absolutePath: SQLiteHelpers.stringColumn(statement, 2),
+                name: SQLiteHelpers.stringColumn(statement, 3),
+                kind: IndexedNodeKind(rawValue: Int(sqlite3_column_int(statement, 4))) ?? .file,
+                logicalSize: sqlite3_column_int64(statement, 5),
+                allocatedSize: sqlite3_column_int64(statement, 6),
+                modificationDate: SQLiteHelpers.dateColumn(statement, 7),
+                fileExtension: SQLiteHelpers.optionalStringColumn(statement, 8)
+            )
+            try handler(record)
+            processed += 1
+            if processed % batchSize == 0 {
+                // Yield point for cooperative cancellation in caller.
+            }
+        }
+    }
+
     func findFilesNamedInSubtree(under nodeID: Int64, names: [String], limit: Int = 24) throws -> [IndexedNodeRow] {
         guard !names.isEmpty else { return [] }
         try open()

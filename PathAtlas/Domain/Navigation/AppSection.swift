@@ -34,14 +34,14 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
 
     var isAvailable: Bool {
         switch self {
-        case .overview, .explorer, .fileTypes, .intelligence: true
-        case .compare, .reports: false
+        case .overview, .explorer, .fileTypes, .intelligence, .compare: true
+        case .reports: false
         }
     }
 
     var unavailableReason: String {
         switch self {
-        case .intelligence: ""
+        case .intelligence, .compare: ""
         default: "Planned for a future release."
         }
     }

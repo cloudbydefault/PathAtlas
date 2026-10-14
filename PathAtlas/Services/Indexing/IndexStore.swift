@@ -8,7 +8,11 @@ struct IndexRollupNode: Sendable {
     let allocatedSize: Int64
 }
 
-actor IndexStore {
+protocol IndexDatabaseLookup: Sendable {
+    func database(for rootID: UUID) async throws -> SQLiteIndexDatabase
+}
+
+actor IndexStore: IndexDatabaseLookup {
     private var databases: [UUID: SQLiteIndexDatabase] = [:]
 
     func databaseURL(for rootID: UUID, fileManager: FileManager = .default) throws -> URL {

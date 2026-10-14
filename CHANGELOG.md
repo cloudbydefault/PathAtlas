@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0 — 2025-10-14
+
+### Added
+- **Compare Folders** — diff two indexed directory scopes (across roots) using SQLite metadata only.
+- `DirectoryComparisonService` with relative-path matching, summary metrics, cancellable runs, and index-token cache invalidation.
+- Compare UI: dual source pickers, filters (All / Only A / Only B / Changed / Matching), search, sort, pagination, Explorer and Finder actions.
+
 ## 0.5.1 — 2025-10-14
 
 ### Fixed
