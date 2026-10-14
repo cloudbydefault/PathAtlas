@@ -13,6 +13,8 @@ final class WorkspaceModel {
     var explorer = ExplorerNavigationState()
     private(set) var selectedIndexedNode: IndexedNodeRow?
     private(set) var indexReadyRootIDs: Set<UUID> = []
+    private(set) var folderIntelligencePhase: FolderIntelligencePhase = .idle
+    private(set) var folderIntelligenceReport: FolderIntelligenceReport?
 
     private let persistence = WorkspacePersistence()
     private let bookmarks = SecurityScopedBookmarkService()
@@ -21,6 +23,7 @@ final class WorkspaceModel {
     private let logger = Logger(subsystem: "com.pathatlas.app", category: "workspace")
 
     private var scanTasks: [UUID: Task<Void, Never>] = [:]
+    private var intelligenceTask: Task<Void, Never>?
     private var accessedURLs: [UUID: URL] = [:]
     private var rootNodeIDs: [UUID: Int64] = [:]
 
@@ -174,6 +177,7 @@ final class WorkspaceModel {
             explorer.pendingOutlineReveal = ExplorerNavigationTarget(rootID: node.rootID, nodeID: node.id)
         }
         persistExplorerSelection()
+        refreshFolderIntelligenceAnalysis()
     }
 
     func recordExplorerNavigation(to node: IndexedNodeRow, pushHistory: Bool) {
@@ -238,6 +242,86 @@ final class WorkspaceModel {
             explorer.backStack.append(ExplorerNavigationTarget(rootID: current.rootID, nodeID: current.id))
         }
         await navigateToNode(id: target.nodeID, rootID: target.rootID, pushHistory: false)
+    }
+
+    var folderIntelligenceTargetKey: String {
+        guard let target = folderIntelligenceAnalysisTarget else { return "none" }
+        return "\(target.rootID.uuidString)-\(target.nodeID)"
+    }
+
+    var folderIntelligenceAnalysisTarget: (rootID: UUID, nodeID: Int64)? {
+        if let node = selectedIndexedNode {
+            if node.kind == .directory || node.kind == .package {
+                return (node.rootID, node.id)
+            }
+            if let parentID = node.parentID {
+                return (node.rootID, parentID)
+            }
+        }
+        if let rootID = selectedRootID ?? roots.first?.id,
+           let nodeID = rootNodeIDs[rootID] {
+            return (rootID, nodeID)
+        }
+        return nil
+    }
+
+    func refreshFolderIntelligenceAnalysis(forceRefresh: Bool = false) {
+        intelligenceTask?.cancel()
+        folderIntelligenceReport = nil
+
+        guard let target = folderIntelligenceAnalysisTarget else {
+            folderIntelligencePhase = roots.isEmpty ? .noSelection : .noSelection
+            return
+        }
+
+        guard let root = roots.first(where: { $0.id == target.rootID }) else {
+            folderIntelligencePhase = .folderUnavailable
+            return
+        }
+
+        if root.availability != .available {
+            folderIntelligencePhase = .folderUnavailable
+            return
+        }
+
+        if !indexReadyRootIDs.contains(target.rootID) {
+            folderIntelligencePhase = .indexNotReady
+            return
+        }
+
+        folderIntelligencePhase = .analyzing
+        let rootID = target.rootID
+        let nodeID = target.nodeID
+
+        intelligenceTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let db = try await indexStore.database(for: rootID)
+                let report = try await FolderIntelligenceService.shared.analyze(
+                    rootID: rootID,
+                    nodeID: nodeID,
+                    database: db,
+                    forceRefresh: forceRefresh
+                )
+                guard !Task.isCancelled else { return }
+                folderIntelligenceReport = report
+                if report.primaryCategory == .unknown {
+                    folderIntelligencePhase = .unknownClassification
+                } else {
+                    folderIntelligencePhase = .complete
+                }
+            } catch is CancellationError {
+                return
+            } catch FolderIntelligenceServiceError.nodeNotFound {
+                folderIntelligencePhase = .folderUnavailable
+            } catch {
+                folderIntelligencePhase = .failed(message: error.localizedDescription)
+            }
+        }
+    }
+
+    func navigateToIntelligenceEvidence(nodeID: Int64, rootID: UUID) async {
+        await navigateToNode(id: nodeID, rootID: rootID)
     }
 
     func openExtensionInExplorer(extension ext: String, scope: ExtensionFilterScope) {
@@ -473,6 +557,9 @@ final class WorkspaceModel {
         do {
             if try await indexStore.hasPersistedIndex(for: rootID) {
                 let db = try await indexStore.database(for: rootID)
+                if try await db.indexBuildToken() == nil {
+                    try await db.setIndexBuildToken(UUID().uuidString)
+                }
                 let inventory = try await db.inventorySummary()
                 rootNodeIDs[rootID] = try await db.rootNodeID()
                 indexReadyRootIDs.insert(rootID)
@@ -576,12 +663,15 @@ final class WorkspaceModel {
                 }
             }
             rootNodeIDs[rootID] = result.rootNodeID
+            try await db.setIndexBuildToken(UUID().uuidString)
             indexReadyRootIDs.insert(rootID)
             updateRoot(rootID) {
                 $0.inventory = result.inventory
                 $0.scanPhase = .completed
             }
+            try? await FolderIntelligenceService.shared.purgeCache(for: rootID)
             await refreshWorkspaceAggregates()
+            refreshFolderIntelligenceAnalysis()
         } catch is CancellationError {
             updateRoot(rootID) { $0.scanPhase = .cancelled }
         } catch let error as FileInventoryScanError {

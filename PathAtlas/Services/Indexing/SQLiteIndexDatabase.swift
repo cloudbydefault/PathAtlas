@@ -405,6 +405,133 @@ actor SQLiteIndexDatabase {
         return chain
     }
 
+    // MARK: - Intelligence queries (metadata only)
+
+    func metaValue(for key: String) throws -> String? {
+        try open()
+        let sql = "SELECT value FROM meta WHERE key = ? LIMIT 1;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw IndexDatabaseError.prepareFailed(errorMessage)
+        }
+        defer { sqlite3_finalize(statement) }
+        SQLiteHelpers.bindText(statement, 1, key)
+        guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
+        return SQLiteHelpers.stringColumn(statement, 0)
+    }
+
+    func setIndexBuildToken(_ token: String) throws {
+        try setMeta("index_build_token", token)
+    }
+
+    func indexBuildToken() throws -> String? {
+        try metaValue(for: "index_build_token")
+    }
+
+    func subtreeExtensionBreakdown(under nodeID: Int64, limit: Int = 40) throws -> [(ext: String, fileCount: Int, logicalBytes: Int64)] {
+        try open()
+        let sql = """
+        WITH RECURSIVE subtree(id) AS (
+            SELECT ?
+            UNION ALL
+            SELECT n.id FROM nodes n
+            INNER JOIN subtree s ON n.parent_id = s.id
+            WHERE n.root_id = ?
+        )
+        SELECT COALESCE(extension, '(none)'), COUNT(*), SUM(logical_size)
+        FROM nodes
+        WHERE root_id = ? AND kind = ? AND id IN (SELECT id FROM subtree)
+        GROUP BY extension
+        ORDER BY COUNT(*) DESC
+        LIMIT ?;
+        """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw IndexDatabaseError.prepareFailed(errorMessage)
+        }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int64(statement, 1, nodeID)
+        SQLiteHelpers.bindText(statement, 2, rootID.uuidString)
+        SQLiteHelpers.bindText(statement, 3, rootID.uuidString)
+        sqlite3_bind_int(statement, 4, Int32(IndexedNodeKind.file.rawValue))
+        sqlite3_bind_int(statement, 5, Int32(limit))
+
+        var rows: [(String, Int, Int64)] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            rows.append((
+                SQLiteHelpers.stringColumn(statement, 0),
+                Int(sqlite3_column_int(statement, 1)),
+                sqlite3_column_int64(statement, 2)
+            ))
+        }
+        return rows
+    }
+
+    func directChildNames(parentID: Int64, limit: Int = 80) throws -> [(name: String, kind: IndexedNodeKind)] {
+        try open()
+        let sql = """
+        SELECT name, kind FROM nodes
+        WHERE root_id = ? AND parent_id = ?
+        ORDER BY name COLLATE NOCASE
+        LIMIT ?;
+        """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw IndexDatabaseError.prepareFailed(errorMessage)
+        }
+        defer { sqlite3_finalize(statement) }
+        SQLiteHelpers.bindText(statement, 1, rootID.uuidString)
+        sqlite3_bind_int64(statement, 2, parentID)
+        sqlite3_bind_int(statement, 3, Int32(limit))
+
+        var rows: [(String, IndexedNodeKind)] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            let kind = IndexedNodeKind(rawValue: Int(sqlite3_column_int(statement, 1))) ?? .file
+            rows.append((SQLiteHelpers.stringColumn(statement, 0), kind))
+        }
+        return rows
+    }
+
+    func findFilesNamedInSubtree(under nodeID: Int64, names: [String], limit: Int = 24) throws -> [IndexedNodeRow] {
+        guard !names.isEmpty else { return [] }
+        try open()
+        let placeholders = names.map { _ in "?" }.joined(separator: ", ")
+        let sql = """
+        WITH RECURSIVE subtree(id) AS (
+            SELECT ?
+            UNION ALL
+            SELECT n.id FROM nodes n
+            INNER JOIN subtree s ON n.parent_id = s.id
+            WHERE n.root_id = ?
+        )
+        SELECT id FROM nodes
+        WHERE root_id = ? AND kind = ? AND id IN (SELECT id FROM subtree)
+          AND name IN (\(placeholders))
+        LIMIT ?;
+        """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw IndexDatabaseError.prepareFailed(errorMessage)
+        }
+        defer { sqlite3_finalize(statement) }
+        var bindIndex: Int32 = 1
+        sqlite3_bind_int64(statement, bindIndex, nodeID); bindIndex += 1
+        SQLiteHelpers.bindText(statement, bindIndex, rootID.uuidString); bindIndex += 1
+        SQLiteHelpers.bindText(statement, bindIndex, rootID.uuidString); bindIndex += 1
+        sqlite3_bind_int(statement, bindIndex, Int32(IndexedNodeKind.file.rawValue)); bindIndex += 1
+        for name in names {
+            SQLiteHelpers.bindText(statement, bindIndex, name)
+            bindIndex += 1
+        }
+        sqlite3_bind_int(statement, bindIndex, Int32(limit))
+
+        var ids: [Int64] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            ids.append(sqlite3_column_int64(statement, 0))
+        }
+        return try ids.compactMap { try node(id: $0) }
+    }
+
     // MARK: - Private
 
     private func querySingleNodeID(parentID: Int64?) throws -> Int64? {

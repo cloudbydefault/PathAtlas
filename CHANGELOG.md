@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0 — 2025-10-14
+
+### Added
+- **Structural Folder Intelligence** — offline, rule-based analysis of indexed folders using SQLite metadata (extensions, layout, manifest filenames).
+- Intelligence sidebar with explanations, verified facts, category scores, extension highlights, and navigable evidence.
+- Inspector **Understanding** section for selected folders.
+- Analysis cache keyed by root, node, and index build token; invalidates on rescan.
+- `FolderIntelligenceTests` fixtures and `index_build_token` meta for cache invalidation.
+
 ## 0.2.3 — 2025-10-14
 
 ### Fixed

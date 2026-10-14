@@ -1,12 +1,23 @@
 # PathAtlas Implementation Status
 
-## v0.2.3 (current)
+## v0.3.0 (current)
+
+| Area | Status |
+|------|--------|
+| Structural folder intelligence (rule-based, SQLite metadata) | Done |
+| Intelligence sidebar + inspector Understanding | Done |
+| Analysis cache + index build token invalidation | Done |
+| Evidence navigation → Explorer | Done |
+| Deep manifest content scan / generative AI | Planned (later milestone) |
+
+## v0.2.3
 
 | Area | Status |
 |------|--------|
 | Responsive window / split layout | Done |
 | Explorer outline document sizing | Done |
 | Runtime icon override removed | Done |
+| Test storage isolation + production checksum scripts | Done |
 
 ## v0.2.2
 
@@ -17,7 +28,7 @@
 | Explorer tree + metadata table split | Done |
 | Overview / File Types visual polish | Done |
 | Inspector tabs (Details / Distribution) | Done |
-| Intelligence / Foundation Models | Planned (v0.3+) |
+| Intelligence / Foundation Models | Rule-based v0.3; FM planned later |
 | Compare | Planned |
 | Reports export | Planned |
 

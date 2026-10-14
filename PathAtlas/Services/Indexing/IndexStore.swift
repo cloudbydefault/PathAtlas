@@ -32,6 +32,7 @@ actor IndexStore {
         if FileManager.default.fileExists(atPath: url.path) {
             try FileManager.default.removeItem(at: url)
         }
+        try FolderIntelligenceCache().removeAll(for: rootID)
     }
 
     func hasPersistedIndex(for rootID: UUID) async throws -> Bool {
