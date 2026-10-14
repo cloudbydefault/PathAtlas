@@ -60,7 +60,10 @@ actor DeepScanService {
                     dependencies: [],
                     evidenceLocation: nil,
                     skipReason: .oversize,
-                    errorMessage: "Exceeds per-file limit"
+                    errorMessage: "Exceeds per-file limit",
+                    indexedLogicalSize: file.logicalSize,
+                    indexedModificationDate: file.modificationDate,
+                    contentFingerprint: nil
                 ))
                 onProgress(progress)
                 continue
@@ -81,7 +84,10 @@ actor DeepScanService {
                     dependencies: [],
                     evidenceLocation: nil,
                     skipReason: nil,
-                    errorMessage: nil
+                    errorMessage: nil,
+                    indexedLogicalSize: file.logicalSize,
+                    indexedModificationDate: file.modificationDate,
+                    contentFingerprint: nil
                 ))
                 onProgress(progress)
                 continue
@@ -102,7 +108,10 @@ actor DeepScanService {
                     dependencies: [],
                     evidenceLocation: nil,
                     skipReason: .budgetText,
-                    errorMessage: "Cumulative text budget reached"
+                    errorMessage: "Cumulative text budget reached",
+                    indexedLogicalSize: file.logicalSize,
+                    indexedModificationDate: file.modificationDate,
+                    contentFingerprint: nil
                 ))
                 onProgress(progress)
                 continue
@@ -133,6 +142,15 @@ actor DeepScanService {
             extractedTextBytes: progress.extractedTextBytes
         )
 
+        let partial = stoppedEarly || progress.filesConsidered < files.count
+        let completion: DeepScanCompletionStatus = if Task.isCancelled {
+            .cancelled
+        } else if partial {
+            .partial
+        } else {
+            .complete
+        }
+
         let report = DeepScanReport(
             rootID: rootID,
             folderNodeID: folderNodeID,
@@ -141,8 +159,10 @@ actor DeepScanService {
             scanToken: scanToken,
             startedAt: startedAt,
             completedAt: Date(),
-            isPartial: stoppedEarly || progress.filesConsidered < files.count,
+            isPartial: partial,
             wasCancelled: Task.isCancelled,
+            completionStatus: completion,
+            failureMessage: nil,
             options: options,
             stats: stats,
             documents: documents,
@@ -158,6 +178,18 @@ actor DeepScanService {
 
     func loadCached(rootID: UUID, folderNodeID: Int64, buildToken: String) throws -> DeepScanReport? {
         try cache.load(rootID: rootID, folderNodeID: folderNodeID, buildToken: buildToken)
+    }
+
+    func loadValidatedCached(
+        rootID: UUID,
+        folderNodeID: Int64,
+        buildToken: String,
+        database: SQLiteIndexDatabase
+    ) async throws -> DeepScanReport? {
+        guard let cached = try loadCached(rootID: rootID, folderNodeID: folderNodeID, buildToken: buildToken) else {
+            return nil
+        }
+        return try await DeepScanFreshnessValidator.validate(report: cached, database: database).report
     }
 
     func clearCachedScan(rootID: UUID, folderNodeID: Int64) throws {

@@ -20,6 +20,11 @@ final class WorkspaceModel {
     var intelligenceScanMode: IntelligenceScanMode {
         deepScanReport != nil ? .deep : .quick
     }
+    private(set) var aiAvailability: AIModelAvailability = .checking
+    private(set) var aiExplainPhase: AIGenerationPhase = .idle
+    private(set) var aiAskPhase: AIGenerationPhase = .idle
+    private(set) var aiExplanation: ValidatedFolderAIInterpretation?
+    private(set) var aiAnswer: ValidatedFolderAIAnswer?
 
     private let persistence = WorkspacePersistence()
     private let bookmarks = SecurityScopedBookmarkService()
@@ -30,8 +35,11 @@ final class WorkspaceModel {
     private var scanTasks: [UUID: Task<Void, Never>] = [:]
     private var intelligenceTask: Task<Void, Never>?
     private var deepScanTask: Task<Void, Never>?
+    private var aiExplainTask: Task<Void, Never>?
+    private var aiAskTask: Task<Void, Never>?
     private var intelligenceTargetNodeID: Int64?
     private var intelligenceTargetRootID: UUID?
+    private var aiContextKey: String?
     private var accessedURLs: [UUID: URL] = [:]
     private var rootNodeIDs: [UUID: Int64] = [:]
 
@@ -414,25 +422,137 @@ final class WorkspaceModel {
             deepScanPhase = .idle
             deepScanTask?.cancel()
             deepScanTask = nil
+            clearAIResultsForContextChange()
         }
         intelligenceTargetRootID = rootID
         intelligenceTargetNodeID = nodeID
     }
 
+    private func clearAIResultsForContextChange() {
+        aiExplainTask?.cancel()
+        aiAskTask?.cancel()
+        aiExplainTask = nil
+        aiAskTask = nil
+        aiExplanation = nil
+        aiAnswer = nil
+        aiContextKey = nil
+        aiExplainPhase = .idle
+        aiAskPhase = .idle
+    }
+
     private func loadDeepScanCacheIfAvailable(rootID: UUID, nodeID: Int64, database: SQLiteIndexDatabase) async {
         let token = try? await database.indexBuildToken() ?? ""
-        if let cached = try? await DeepScanService.shared.loadCached(
+        if let cached = try? await DeepScanService.shared.loadValidatedCached(
             rootID: rootID,
             folderNodeID: nodeID,
-            buildToken: token ?? ""
+            buildToken: token ?? "",
+            database: database
         ) {
             deepScanReport = cached
-            deepScanPhase = .completed
+            deepScanPhase = switch cached.completionStatus {
+            case .complete: .completed
+            case .partial: .completed
+            case .cancelled: .cancelled
+            case .failed: .failed(message: cached.failureMessage ?? "Deep Scan failed")
+            }
         }
     }
 
     func navigateToIntelligenceEvidence(nodeID: Int64, rootID: UUID) async {
         await navigateToNode(id: nodeID, rootID: rootID)
+    }
+
+    var aiContextTargetKey: String {
+        guard let quick = folderIntelligenceReport else { return "none" }
+        let deepToken = deepScanReport?.scanToken ?? "none"
+        return "\(quick.rootID.uuidString)-\(quick.nodeID)-\(quick.indexBuildToken)-\(deepToken)"
+    }
+
+    func refreshAIModelAvailability() {
+        Task {
+            let state = await OnDeviceAIService.shared.checkAvailability()
+            aiAvailability = state
+        }
+    }
+
+    func generateAIExplanation() {
+        aiExplainTask?.cancel()
+        guard let quick = folderIntelligenceReport else { return }
+        aiExplainPhase = .preparingEvidence
+        let deep = deepScanReport
+        let contextKey = aiContextTargetKey
+        aiExplainTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                aiExplainPhase = .generating
+                let result = try await OnDeviceAIService.shared.explain(quick: quick, deep: deep)
+                guard !Task.isCancelled, contextKey == self.currentAIContextKey() else { return }
+                aiExplanation = result
+                aiContextKey = contextKey
+                aiExplainPhase = .complete
+            } catch is CancellationError {
+                aiExplainPhase = .cancelled
+            } catch {
+                aiExplainPhase = .failed(message: error.localizedDescription)
+            }
+        }
+    }
+
+    func askAIQuestion(_ question: String) {
+        aiAskTask?.cancel()
+        guard let quick = folderIntelligenceReport else { return }
+        let contextKey = aiContextTargetKey
+        aiAskPhase = .preparingEvidence
+        let deep = deepScanReport
+        aiAskTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                aiAskPhase = .generating
+                let result = try await OnDeviceAIService.shared.ask(question: question, quick: quick, deep: deep)
+                guard !Task.isCancelled, contextKey == self.currentAIContextKey() else { return }
+                aiAnswer = result
+                aiContextKey = contextKey
+                aiAskPhase = .complete
+            } catch is CancellationError {
+                aiAskPhase = .cancelled
+            } catch {
+                aiAskPhase = .failed(message: error.localizedDescription)
+            }
+        }
+    }
+
+    func cancelAIExplanation() {
+        aiExplainTask?.cancel()
+        aiExplainTask = nil
+        if aiExplainPhase == .generating || aiExplainPhase == .preparingEvidence {
+            aiExplainPhase = .cancelled
+        }
+    }
+
+    func cancelAIQuestion() {
+        aiAskTask?.cancel()
+        aiAskTask = nil
+        if aiAskPhase == .generating || aiAskPhase == .preparingEvidence {
+            aiAskPhase = .cancelled
+        }
+    }
+
+    func cancelAIGeneration() {
+        cancelAIExplanation()
+        cancelAIQuestion()
+    }
+
+    func clearAIResults() {
+        cancelAIGeneration()
+        aiExplanation = nil
+        aiAnswer = nil
+        aiContextKey = nil
+        aiExplainPhase = .idle
+        aiAskPhase = .idle
+    }
+
+    private func currentAIContextKey() -> String {
+        aiContextTargetKey
     }
 
     func openExtensionInExplorer(extension ext: String, scope: ExtensionFilterScope) {

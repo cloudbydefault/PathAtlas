@@ -77,8 +77,8 @@ enum IntelligenceEnrichment {
         }
 
         var uncertainty = quick.uncertaintyNotes
-        if deep.isPartial {
-            uncertainty.append("Deep Scan coverage is incomplete; do not treat as fully analyzed.")
+        if deep.completionStatus != .complete {
+            uncertainty.append("Deep Scan status is “\(deep.completionStatus.rawValue)”; do not treat this folder as fully understood from content.")
         }
 
         return FolderIntelligenceReport(

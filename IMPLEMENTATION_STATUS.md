@@ -1,6 +1,26 @@
 # PathAtlas Implementation Status
 
-## v0.4.0 (current)
+## v0.5.1 (current)
+
+| Area | Status |
+|------|--------|
+| Token-aware evidence packaging (profiles, sampling, diagnostics) | Done |
+| Context overflow detection + one bounded retry (fresh session) | Done |
+| Separate Explain / Ask UI phases + sampling disclosure | Done |
+| `FolderAIContextBudgetTests` + opt-in `FoundationModelsLiveTests` | Done |
+| Real-folder UAT (100+ Deep Scan docs) | **Pending your confirmation** |
+
+## v0.5.0
+
+| Area | Status |
+|------|--------|
+| Explain with AI + Ask PathAtlas (on-device `SystemLanguageModel`) | Done |
+| Evidence package + `@Generable` structured output + ID validation | Done |
+| Mock AI provider for unit tests | Done |
+| Deep Scan freshness (size/date/token) | Done |
+| Private Cloud Compute / cloud fallback | Not used |
+
+## v0.4.0
 
 | Area | Status |
 |------|--------|
@@ -10,7 +30,6 @@
 | Python / Node / Swift / PowerShell manifest extractors | Done |
 | Optional Vision OCR (off by default) | Done |
 | Deep Scan cache (snippets, not full documents) | Done |
-| AI Explanation (Foundation Models) | Planned v0.5 |
 
 ## v0.3.0
 

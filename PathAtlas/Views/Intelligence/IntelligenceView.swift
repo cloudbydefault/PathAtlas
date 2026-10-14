@@ -18,6 +18,12 @@ struct IntelligenceView: View {
         .task(id: workspaceModel.indexReadyRootIDs.count) {
             workspaceModel.refreshFolderIntelligenceAnalysis()
         }
+        .task {
+            workspaceModel.refreshAIModelAvailability()
+        }
+        .onChange(of: workspaceModel.aiContextTargetKey) { _, _ in
+            workspaceModel.clearAIResults()
+        }
         .sheet(isPresented: $showDeepScanSheet) {
             DeepScanConsentSheet(isPresented: $showDeepScanSheet)
         }
@@ -195,6 +201,8 @@ struct FolderIntelligenceReportView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: PathAtlasDesign.Spacing.lg) {
+                FolderUnderstandingAISection()
+                AskPathAtlasSection()
                 if let deep = deepScanReport {
                     deepScanSummarySection(deep)
                 } else if deepScanPhase == .cancelled {
@@ -241,6 +249,7 @@ struct FolderIntelligenceReportView: View {
                     }
                     .controlSize(.small)
                 }
+                LabeledContent("Status") { Text(deep.completionStatus.rawValue.capitalized) }
                 LabeledContent("Scanned") { Text("\(deep.stats.scanned)").monospacedDigit() }
                 LabeledContent("Skipped") { Text("\(deep.stats.skipped)").monospacedDigit() }
                 LabeledContent("Failed") { Text("\(deep.stats.failed)").monospacedDigit() }

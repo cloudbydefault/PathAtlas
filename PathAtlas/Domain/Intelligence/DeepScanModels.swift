@@ -62,6 +62,18 @@ struct ExtractedDocumentSummary: Codable, Sendable, Identifiable, Hashable {
     let evidenceLocation: String?
     let skipReason: DeepScanSkipReason?
     let errorMessage: String?
+    /// Indexed size at extraction time (for cache freshness).
+    let indexedLogicalSize: Int64?
+    let indexedModificationDate: Date?
+    /// SHA-256 of bytes read for extraction, when applicable.
+    let contentFingerprint: String?
+}
+
+enum DeepScanCompletionStatus: String, Codable, Sendable {
+    case complete
+    case partial
+    case cancelled
+    case failed
 }
 
 struct DeepScanStats: Codable, Sendable, Equatable {
@@ -84,6 +96,8 @@ struct DeepScanReport: Codable, Sendable, Identifiable {
     let completedAt: Date
     let isPartial: Bool
     let wasCancelled: Bool
+    let completionStatus: DeepScanCompletionStatus
+    let failureMessage: String?
     let options: DeepScanOptions
     let stats: DeepScanStats
     let documents: [ExtractedDocumentSummary]

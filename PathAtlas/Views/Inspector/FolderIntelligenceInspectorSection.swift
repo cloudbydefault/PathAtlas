@@ -57,6 +57,15 @@ struct FolderIntelligenceInspectorSection: View {
                 Text("Confidence: \(report.confidence.displayName)")
                     .font(PathAtlasDesign.Typography.caption)
                     .foregroundStyle(.secondary)
+            } else if let ai = workspaceModel.aiExplanation,
+                      ai.folderNodeID == node.id,
+                      workspaceModel.aiExplainPhase == .complete {
+                Text(ai.purposeSummary)
+                    .font(PathAtlasDesign.Typography.body)
+                    .lineLimit(3)
+                Label("AI-generated (explicit)", systemImage: "sparkles")
+                    .font(PathAtlasDesign.Typography.caption)
+                    .foregroundStyle(.secondary)
             } else {
                 Text("Select this folder in Intelligence for a full report.")
                     .font(PathAtlasDesign.Typography.caption)

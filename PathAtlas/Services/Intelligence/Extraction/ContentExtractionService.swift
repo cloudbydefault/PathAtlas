@@ -24,6 +24,7 @@ actor ContentExtractionService {
         }
 
         if options.enableOCR, let ocr = await VisionOCRService.recognizeTextIfEnabled(for: node, options: options) {
+            let identity = ExtractedDocumentSummary.identityFields(for: node, contentData: data)
             return ExtractedDocumentSummary(
                 nodeID: node.id,
                 fileName: node.name,
@@ -37,7 +38,10 @@ actor ContentExtractionService {
                 dependencies: [],
                 evidenceLocation: ocr.evidenceLocation,
                 skipReason: nil,
-                errorMessage: nil
+                errorMessage: nil,
+                indexedLogicalSize: identity.indexedLogicalSize,
+                indexedModificationDate: identity.indexedModificationDate,
+                contentFingerprint: identity.contentFingerprint
             )
         }
 
@@ -46,6 +50,7 @@ actor ContentExtractionService {
             return unsupportedSummary(node: node, reason: nil)
         }
 
+        let identity = ExtractedDocumentSummary.identityFields(for: node, contentData: data)
         return ExtractedDocumentSummary(
             nodeID: node.id,
             fileName: node.name,
@@ -59,7 +64,10 @@ actor ContentExtractionService {
             dependencies: output.dependencies,
             evidenceLocation: output.evidenceLocation,
             skipReason: nil,
-            errorMessage: nil
+            errorMessage: nil,
+            indexedLogicalSize: identity.indexedLogicalSize,
+            indexedModificationDate: identity.indexedModificationDate,
+            contentFingerprint: identity.contentFingerprint
         )
     }
 
@@ -102,7 +110,10 @@ actor ContentExtractionService {
             dependencies: [],
             evidenceLocation: nil,
             skipReason: reason,
-            errorMessage: nil
+            errorMessage: nil,
+            indexedLogicalSize: node.logicalSize,
+            indexedModificationDate: node.modificationDate,
+            contentFingerprint: nil
         )
     }
 
@@ -120,7 +131,10 @@ actor ContentExtractionService {
             dependencies: [],
             evidenceLocation: nil,
             skipReason: reason,
-            errorMessage: message
+            errorMessage: message,
+            indexedLogicalSize: node.logicalSize,
+            indexedModificationDate: node.modificationDate,
+            contentFingerprint: nil
         )
     }
 
@@ -138,7 +152,10 @@ actor ContentExtractionService {
             dependencies: [],
             evidenceLocation: nil,
             skipReason: nil,
-            errorMessage: message
+            errorMessage: message,
+            indexedLogicalSize: node.logicalSize,
+            indexedModificationDate: node.modificationDate,
+            contentFingerprint: nil
         )
     }
 }

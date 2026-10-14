@@ -92,6 +92,8 @@ final class DeepContentExtractionTests: XCTestCase {
             completedAt: Date(),
             isPartial: false,
             wasCancelled: false,
+            completionStatus: .complete,
+            failureMessage: nil,
             options: .init(),
             stats: DeepScanStats(scanned: 1, skipped: 0, failed: 0, unsupported: 0, considered: 1, extractedTextBytes: 10),
             documents: [],

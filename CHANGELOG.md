@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.5.1 — 2025-10-14
+
+### Fixed
+- On-device AI context overflow on large Deep Scan folders (100+ documents) by token-aware evidence sampling, profile tiers, and one bounded retry with a fresh `LanguageModelSession`.
+- AI packaging no longer forwards merged Deep Scan fact dumps into prompts.
+
+### Changed
+- Separate Explain vs Ask generation state, preparing/generating/failed UI, and sampling disclosure when evidence is representative.
+
+## 0.5.0 — 2025-10-14
+
+### Added
+- On-device **Explain with AI** and **Ask PathAtlas** using `FoundationModels` / `SystemLanguageModel.default` (macOS 26+, weak-linked).
+- Evidence package builder, structured `@Generable` responses, and validation of evidence IDs before navigation.
+- Mock AI provider for deterministic unit tests.
+
+### Improved
+- Deep Scan cache freshness checks (index token, size, modification date).
+- Explicit Deep Scan completion status (complete / partial / cancelled / failed).
+
 ## 0.4.0 — 2025-10-14
 
 ### Added
