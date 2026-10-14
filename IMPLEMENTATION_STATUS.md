@@ -1,6 +1,18 @@
 # PathAtlas Implementation Status
 
-## v0.3.0 (current)
+## v0.4.0 (current)
+
+| Area | Status |
+|------|--------|
+| Quick Scan (metadata-only default) | Done |
+| Deep Scan (opt-in, local extractors, limits, cancel) | Done |
+| PDF / text / JSON / YAML / TOML / XML / plist extractors | Done |
+| Python / Node / Swift / PowerShell manifest extractors | Done |
+| Optional Vision OCR (off by default) | Done |
+| Deep Scan cache (snippets, not full documents) | Done |
+| AI Explanation (Foundation Models) | Planned v0.5 |
+
+## v0.3.0
 
 | Area | Status |
 |------|--------|
@@ -8,7 +20,6 @@
 | Intelligence sidebar + inspector Understanding | Done |
 | Analysis cache + index build token invalidation | Done |
 | Evidence navigation → Explorer | Done |
-| Deep manifest content scan / generative AI | Planned (later milestone) |
 
 ## v0.2.3
 

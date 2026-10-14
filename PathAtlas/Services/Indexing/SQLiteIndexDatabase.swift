@@ -492,6 +492,39 @@ actor SQLiteIndexDatabase {
         return rows
     }
 
+    func subtreeIndexedFiles(under nodeID: Int64, limit: Int = 10_000) throws -> [IndexedNodeRow] {
+        try open()
+        let sql = """
+        WITH RECURSIVE subtree(id) AS (
+            SELECT ?
+            UNION ALL
+            SELECT n.id FROM nodes n
+            INNER JOIN subtree s ON n.parent_id = s.id
+            WHERE n.root_id = ?
+        )
+        SELECT id FROM nodes
+        WHERE root_id = ? AND kind = ? AND id IN (SELECT id FROM subtree)
+        ORDER BY logical_size ASC
+        LIMIT ?;
+        """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw IndexDatabaseError.prepareFailed(errorMessage)
+        }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int64(statement, 1, nodeID)
+        SQLiteHelpers.bindText(statement, 2, rootID.uuidString)
+        SQLiteHelpers.bindText(statement, 3, rootID.uuidString)
+        sqlite3_bind_int(statement, 4, Int32(IndexedNodeKind.file.rawValue))
+        sqlite3_bind_int(statement, 5, Int32(limit))
+
+        var ids: [Int64] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            ids.append(sqlite3_column_int64(statement, 0))
+        }
+        return try ids.compactMap { try node(id: $0) }
+    }
+
     func findFilesNamedInSubtree(under nodeID: Int64, names: [String], limit: Int = 24) throws -> [IndexedNodeRow] {
         guard !names.isEmpty else { return [] }
         try open()

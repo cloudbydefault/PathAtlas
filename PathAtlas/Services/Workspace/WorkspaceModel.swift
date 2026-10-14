@@ -15,6 +15,11 @@ final class WorkspaceModel {
     private(set) var indexReadyRootIDs: Set<UUID> = []
     private(set) var folderIntelligencePhase: FolderIntelligencePhase = .idle
     private(set) var folderIntelligenceReport: FolderIntelligenceReport?
+    private(set) var deepScanPhase: DeepScanPhase = .idle
+    private(set) var deepScanReport: DeepScanReport?
+    var intelligenceScanMode: IntelligenceScanMode {
+        deepScanReport != nil ? .deep : .quick
+    }
 
     private let persistence = WorkspacePersistence()
     private let bookmarks = SecurityScopedBookmarkService()
@@ -24,6 +29,9 @@ final class WorkspaceModel {
 
     private var scanTasks: [UUID: Task<Void, Never>] = [:]
     private var intelligenceTask: Task<Void, Never>?
+    private var deepScanTask: Task<Void, Never>?
+    private var intelligenceTargetNodeID: Int64?
+    private var intelligenceTargetRootID: UUID?
     private var accessedURLs: [UUID: URL] = [:]
     private var rootNodeIDs: [UUID: Int64] = [:]
 
@@ -267,12 +275,15 @@ final class WorkspaceModel {
 
     func refreshFolderIntelligenceAnalysis(forceRefresh: Bool = false) {
         intelligenceTask?.cancel()
-        folderIntelligenceReport = nil
 
         guard let target = folderIntelligenceAnalysisTarget else {
             folderIntelligencePhase = roots.isEmpty ? .noSelection : .noSelection
+            folderIntelligenceReport = nil
+            resetDeepScanIfTargetChanged(rootID: nil, nodeID: nil)
             return
         }
+
+        resetDeepScanIfTargetChanged(rootID: target.rootID, nodeID: target.nodeID)
 
         guard let root = roots.first(where: { $0.id == target.rootID }) else {
             folderIntelligencePhase = .folderUnavailable
@@ -297,6 +308,7 @@ final class WorkspaceModel {
             guard let self else { return }
             do {
                 let db = try await indexStore.database(for: rootID)
+                await loadDeepScanCacheIfAvailable(rootID: rootID, nodeID: nodeID, database: db)
                 let report = try await FolderIntelligenceService.shared.analyze(
                     rootID: rootID,
                     nodeID: nodeID,
@@ -304,12 +316,7 @@ final class WorkspaceModel {
                     forceRefresh: forceRefresh
                 )
                 guard !Task.isCancelled else { return }
-                folderIntelligenceReport = report
-                if report.primaryCategory == .unknown {
-                    folderIntelligencePhase = .unknownClassification
-                } else {
-                    folderIntelligencePhase = .complete
-                }
+                applyIntelligenceReport(report)
             } catch is CancellationError {
                 return
             } catch FolderIntelligenceServiceError.nodeNotFound {
@@ -317,6 +324,110 @@ final class WorkspaceModel {
             } catch {
                 folderIntelligencePhase = .failed(message: error.localizedDescription)
             }
+        }
+    }
+
+    func startDeepScan(enableOCR: Bool) {
+        deepScanTask?.cancel()
+        guard let target = folderIntelligenceAnalysisTarget else { return }
+        guard indexReadyRootIDs.contains(target.rootID) else { return }
+        guard let root = roots.first(where: { $0.id == target.rootID }), root.availability == .available else { return }
+
+        let options = DeepScanOptions(enableOCR: enableOCR)
+        deepScanPhase = .running(DeepScanProgress())
+        let rootID = target.rootID
+        let nodeID = target.nodeID
+
+        deepScanTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let db = try await indexStore.database(for: rootID)
+                let report = try await DeepScanService.shared.runDeepScan(
+                    rootID: rootID,
+                    folderNodeID: nodeID,
+                    database: db,
+                    options: options
+                ) { progress in
+                    Task { @MainActor in
+                        self.deepScanPhase = .running(progress)
+                    }
+                }
+                guard !Task.isCancelled else {
+                    deepScanPhase = .cancelled
+                    return
+                }
+                deepScanReport = report
+                deepScanPhase = report.wasCancelled ? .cancelled : .completed
+                if let quick = try? await FolderIntelligenceService.shared.analyze(
+                    rootID: rootID,
+                    nodeID: nodeID,
+                    database: db,
+                    forceRefresh: false
+                ) {
+                    applyIntelligenceReport(quick)
+                }
+            } catch is CancellationError {
+                deepScanPhase = .cancelled
+            } catch {
+                deepScanPhase = .failed(message: error.localizedDescription)
+            }
+        }
+    }
+
+    func cancelDeepScan() {
+        deepScanTask?.cancel()
+        deepScanTask = nil
+        if case .running = deepScanPhase {
+            deepScanPhase = .cancelled
+        }
+    }
+
+    func clearDeepScanResults() {
+        guard let target = folderIntelligenceAnalysisTarget else { return }
+        deepScanReport = nil
+        deepScanPhase = .idle
+        Task {
+            try? await DeepScanService.shared.clearCachedScan(rootID: target.rootID, folderNodeID: target.nodeID)
+            refreshFolderIntelligenceAnalysis(forceRefresh: false)
+        }
+    }
+
+    private func applyIntelligenceReport(_ quick: FolderIntelligenceReport) {
+        if let deep = deepScanReport,
+           deep.rootID == quick.rootID,
+           deep.folderNodeID == quick.nodeID,
+           deep.indexBuildToken == quick.indexBuildToken {
+            folderIntelligenceReport = IntelligenceEnrichment.merge(quick: quick, deep: deep)
+        } else {
+            folderIntelligenceReport = quick
+        }
+        if folderIntelligenceReport?.primaryCategory == .unknown {
+            folderIntelligencePhase = .unknownClassification
+        } else {
+            folderIntelligencePhase = .complete
+        }
+    }
+
+    private func resetDeepScanIfTargetChanged(rootID: UUID?, nodeID: Int64?) {
+        if intelligenceTargetRootID != rootID || intelligenceTargetNodeID != nodeID {
+            deepScanReport = nil
+            deepScanPhase = .idle
+            deepScanTask?.cancel()
+            deepScanTask = nil
+        }
+        intelligenceTargetRootID = rootID
+        intelligenceTargetNodeID = nodeID
+    }
+
+    private func loadDeepScanCacheIfAvailable(rootID: UUID, nodeID: Int64, database: SQLiteIndexDatabase) async {
+        let token = try? await database.indexBuildToken() ?? ""
+        if let cached = try? await DeepScanService.shared.loadCached(
+            rootID: rootID,
+            folderNodeID: nodeID,
+            buildToken: token ?? ""
+        ) {
+            deepScanReport = cached
+            deepScanPhase = .completed
         }
     }
 

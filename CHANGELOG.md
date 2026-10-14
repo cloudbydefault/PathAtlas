@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0 — 2025-10-14
+
+### Added
+- **Deep Scan** — explicit opt-in local content extraction with progress, cancellation, and privacy summary.
+- `ContentExtractionService` with PDFKit, plain text, JSON/YAML/TOML/XML/plist, Python/Node/Swift/PowerShell extractors.
+- Optional Vision OCR for images (disabled by default).
+- Deep Scan cache (snippets and summaries only), merge with Quick Scan via `IntelligenceEnrichment`.
+- Deep Scan UI in Intelligence view and clear-results action.
+
+### Unchanged
+- Quick Scan remains the default; no automatic Deep Scan on add/root scan.
+- AI Explanation reserved for v0.5.
+
 ## 0.3.0 — 2025-10-14
 
 ### Added

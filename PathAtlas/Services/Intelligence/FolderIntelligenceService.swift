@@ -56,5 +56,6 @@ actor FolderIntelligenceService {
 
     func purgeCache(for rootID: UUID) throws {
         try cache.removeAll(for: rootID)
+        try DeepScanCache().removeAll(for: rootID)
     }
 }
