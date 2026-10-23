@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.0 — 2025-10-23 (Beta 1)
+
+### Added
+- First **private** GitHub prerelease `v0.8.0-beta.1` with universal macOS DMG (see [docs/beta/RELEASE_NOTES_v0.8.0-beta.1.md](docs/beta/RELEASE_NOTES_v0.8.0-beta.1.md)).
+- Beta documentation under `docs/beta/`, issue templates, screenshot capture workflow in-repo.
+
+### Changed
+- Consolidated former public showcase content into this repository; retired separate beta repository after migration.
+
 ## 0.8.0 — 2025-10-15 (Release Candidate 1)
 
 ### Added

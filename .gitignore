@@ -13,6 +13,7 @@ PathAtlas.xcodeproj/
 # Local demo workspace for beta screenshots (fixtures may be tracked; storage is not).
 beta-demo/storage/
 beta-demo/capture-log/
+screenshots/staging/
 
 # User data and exports (never commit). Avoid `**/snapshots/` — macOS HFS+ matches `Snapshots/` source folders.
 *.sqlite

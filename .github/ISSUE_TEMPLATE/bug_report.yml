@@ -1,0 +1,59 @@
+name: Bug report
+description: Report a problem in PathAtlas beta
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing PathAtlas beta. Do **not** attach private folders or exports with real data.
+  - type: input
+    id: version
+    attributes:
+      label: PathAtlas version
+      description: From PathAtlas → About (e.g. 0.8.0 Beta 1)
+      placeholder: "0.8.0 (1)"
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      placeholder: "macOS 15.x"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: Describe actions in PathAtlas (use fictional folder names)
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Overview / Explorer
+        - File Types
+        - Intelligence / Deep Scan
+        - Apple on-device AI
+        - Compare
+        - Timeline
+        - Reports
+        - Installation / Gatekeeper
+        - Other
+    validations:
+      required: true

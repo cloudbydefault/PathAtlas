@@ -1,14 +1,18 @@
-# Beta demo fixtures (private repo)
+# Beta demo fixtures & screenshot capture
 
-Synthetic folder tree for marketing screenshots. **Not used by the shipping app.**
+Synthetic folder tree and automation for marketing screenshots. Not used by the shipping app.
 
-- Run `./generate-fixtures.sh` to recreate `fixtures/DemoWorkspace/`.
-- Launch PathAtlas with isolated storage:
+## Capture (Terminal.app)
 
-  ```bash
-  PATHATLAS_STORAGE_ROOT="$(pwd)/storage" \
-    ~/Applications/PathAtlas.app/Contents/MacOS/PathAtlas
-  ```
+```bash
+cd ~/PycharmProjects/PythonBench/PathAtlas
+./beta-demo/test-capture-syntax.sh    # optional preflight
+./beta-demo/capture-screenshots.sh
+./beta-demo/approve-screenshots.sh    # after visual review
+```
 
-- Add `fixtures/DemoWorkspace` via **Choose Folders or Files…** (⌘⇧O).
-- Never point demo storage at `~/Library/Application Support/PathAtlas/`.
+Outputs: `screenshots/staging/` → approved PNGs in `screenshots/`.
+
+**Permissions:** Accessibility + Screen Recording for Terminal. Quit other PathAtlas instances before capture.
+
+See [`../screenshots/README.md`](../screenshots/README.md).

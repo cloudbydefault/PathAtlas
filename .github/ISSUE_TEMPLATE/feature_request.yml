@@ -1,0 +1,29 @@
+name: Feature request
+description: Suggest an improvement for PathAtlas
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or workflow
+      description: What are you trying to understand or do with your folders?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy constraints
+      options:
+        - label: This must remain fully on-device (no cloud upload)
+          required: true

@@ -1,6 +1,20 @@
-# PathAtlas release (local RC)
+# PathAtlas release (local RC + GitHub beta)
 
-Standalone macOS builds for personal installation under `~/Applications`. This is **Apple Development** signed for local testing — **not notarized** and not for public distribution.
+Standalone macOS builds for personal installation under `~/Applications`. This is **Apple Development** signed for local testing — **not notarized**.
+
+## GitHub prereleases (private repo)
+
+Authorized testers with access to **cloudbydefault/PathAtlas** can download beta DMGs from [Releases](https://github.com/cloudbydefault/PathAtlas/releases).
+
+| Tag | Notes |
+|-----|--------|
+| `v0.8.0-beta.1` | [Release notes](../docs/beta/RELEASE_NOTES_v0.8.0-beta.1.md), [install](../docs/beta/INSTALL.md) |
+
+Upload flow (maintainers): build/package locally, verify checksum, then attach the same DMG + `.sha256` to the GitHub prerelease. Do not rebuild unnecessarily when republishing an existing verified binary.
+
+Expected SHA-256 for `PathAtlas-0.8.0-beta.1-macOS-universal.dmg`:
+
+`39dd13ee2ad0beb9324ded8d1c692ac919aa6b42985afddcceeb38f349ee8d5f`
 
 ## Prerequisites
 
