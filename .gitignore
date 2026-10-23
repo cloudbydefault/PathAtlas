@@ -14,13 +14,11 @@ PathAtlas.xcodeproj/
 beta-demo/storage/
 beta-demo/capture-log/
 
-# User data and exports (never commit).
-**/workspace.json
-**/indices/
-**/snapshots/
+# User data and exports (never commit). Avoid `**/snapshots/` — macOS HFS+ matches `Snapshots/` source folders.
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+exported-workspace/
 
 # Logs and diagnostics.
 *.log
