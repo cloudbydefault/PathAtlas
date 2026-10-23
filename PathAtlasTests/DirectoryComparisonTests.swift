@@ -152,7 +152,7 @@ final class DirectoryComparisonTests: XCTestCase {
         let store = TempIndexStore(databases: [fixture.rootID: fixture.database])
         let result = try await DirectoryComparisonService.shared.compare(
             request: DirectoryComparisonRequest(sideA: side, sideB: side),
-            indexStore: store,
+            liveLookup: store,
             useCache: false
         )
         XCTAssertGreaterThan(result.summary.matching, 0)
@@ -180,7 +180,7 @@ final class DirectoryComparisonTests: XCTestCase {
         ])
         let result = try await DirectoryComparisonService.shared.compare(
             request: DirectoryComparisonRequest(sideA: sideA, sideB: sideB),
-            indexStore: tempStore,
+            liveLookup: tempStore,
             useCache: false
         )
         XCTAssertEqual(result.summary.onlyInA, 1)
@@ -194,12 +194,12 @@ final class DirectoryComparisonTests: XCTestCase {
         let store = TempIndexStore(databases: [fixture.rootID: fixture.database])
         let first = try await DirectoryComparisonService.shared.compare(
             request: DirectoryComparisonRequest(sideA: side, sideB: side),
-            indexStore: store,
+            liveLookup: store,
             useCache: true
         )
         let second = try await DirectoryComparisonService.shared.compare(
             request: DirectoryComparisonRequest(sideA: side, sideB: side),
-            indexStore: store,
+            liveLookup: store,
             useCache: true
         )
         XCTAssertEqual(first.cacheKey, second.cacheKey)
@@ -214,7 +214,7 @@ final class DirectoryComparisonTests: XCTestCase {
         let task = Task {
             try await DirectoryComparisonService.shared.compare(
                 request: DirectoryComparisonRequest(sideA: side, sideB: side),
-                indexStore: store,
+                liveLookup: store,
                 useCache: false
             )
         }
@@ -235,7 +235,7 @@ final class DirectoryComparisonTests: XCTestCase {
         let started = Date()
         let result = try await DirectoryComparisonService.shared.compare(
             request: DirectoryComparisonRequest(sideA: side, sideB: side),
-            indexStore: store,
+            liveLookup: store,
             useCache: false
         )
         let elapsed = Date().timeIntervalSince(started)
@@ -303,7 +303,7 @@ final class DirectoryComparisonTests: XCTestCase {
 }
 
 /// Routes comparison tests to isolated SQLite databases (never Application Support).
-private actor TempIndexStore: IndexDatabaseLookup {
+actor TempIndexStore: IndexDatabaseLookup {
     let databases: [UUID: SQLiteIndexDatabase]
 
     init(databases: [UUID: SQLiteIndexDatabase]) {

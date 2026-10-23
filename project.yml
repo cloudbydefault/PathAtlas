@@ -10,6 +10,16 @@ settings:
     SWIFT_VERSION: "6.0"
     MACOSX_DEPLOYMENT_TARGET: "15.0"
     SWIFT_STRICT_CONCURRENCY: complete
+    DEVELOPMENT_TEAM: 6Y25FV6D3R
+    CODE_SIGN_STYLE: Automatic
+    CODE_SIGN_IDENTITY: Apple Development
+  configs:
+    Debug:
+      SWIFT_OPTIMIZATION_LEVEL: -Onone
+    Release:
+      SWIFT_OPTIMIZATION_LEVEL: -O
+      COPY_PHASE_STRIP: NO
+      DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
 targets:
   PathAtlas:
     type: application
@@ -18,11 +28,17 @@ targets:
       - path: PathAtlas
         excludes:
           - "**/*.entitlements"
+          - "Assets/AppIcon-1024.png"
     preBuildScripts:
       - name: Generate Build Info
         basedOnDependencyAnalysis: false
         script: |
           /bin/bash "${SRCROOT}/scripts/generate-build-info.sh"
+    postBuildScripts:
+      - name: Compile App Icon ICNS
+        basedOnDependencyAnalysis: false
+        script: |
+          /bin/bash "${SRCROOT}/scripts/compile-app-icon-icns.sh"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.pathatlas.app
@@ -34,9 +50,8 @@ targets:
         INFOPLIST_KEY_LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         INFOPLIST_KEY_NSHumanReadableCopyright: "Copyright © 2025 PathAtlas"
         CURRENT_PROJECT_VERSION: "1"
-        MARKETING_VERSION: "0.6.0"
+        MARKETING_VERSION: "0.8.0"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
         INFOPLIST_KEY_CFBundleIconName: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         OTHER_LDFLAGS: "-lsqlite3 -weak_framework FoundationModels"

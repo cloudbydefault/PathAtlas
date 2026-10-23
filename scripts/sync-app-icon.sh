@@ -10,6 +10,13 @@ if [[ ! -f "$SRC" ]]; then
   exit 1
 fi
 
+WIDTH="$(sips -g pixelWidth "$SRC" 2>/dev/null | awk '/pixelWidth/ {print $2}')"
+HEIGHT="$(sips -g pixelHeight "$SRC" 2>/dev/null | awk '/pixelHeight/ {print $2}')"
+if [[ "$WIDTH" != "1024" || "$HEIGHT" != "1024" ]]; then
+  echo "ERROR: AppIcon-1024.png must be 1024×1024 (got ${WIDTH}×${HEIGHT})" >&2
+  exit 1
+fi
+
 for size in 16 32 128 256 512; do
   sips -z "$size" "$size" "$SRC" --out "${ICONSET}/icon_${size}x${size}.png" >/dev/null
   dbl=$((size * 2))

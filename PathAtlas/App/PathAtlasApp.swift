@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 @main
@@ -7,16 +8,22 @@ struct PathAtlasApp: App {
 
     var body: some Scene {
         WindowGroup {
-            MainWindowView(showAbout: $showAbout)
-                .environment(workspaceModel)
-                .frame(
-                    minWidth: WindowLayoutPolicy.contentMinWidth,
-                    minHeight: WindowLayoutPolicy.contentMinHeight
-                )
-                .onAppear(perform: recordLaunchVerification)
+            if PathAtlasTestRuntime.isUnitTestHost {
+                UnitTestHostPlaceholderView()
+            } else {
+                MainWindowView(showAbout: $showAbout)
+                    .environment(workspaceModel)
+                    .frame(
+                        minWidth: WindowLayoutPolicy.contentMinWidth,
+                        minHeight: WindowLayoutPolicy.contentMinHeight
+                    )
+                    .onAppear(perform: recordLaunchVerification)
+            }
         }
         .commands {
-            PathAtlasCommands(workspaceModel: workspaceModel, showAbout: { showAbout = true })
+            if !PathAtlasTestRuntime.isUnitTestHost {
+                PathAtlasCommands(workspaceModel: workspaceModel, showAbout: { showAbout = true })
+            }
         }
         .defaultSize(
             width: WindowLayoutPolicy.defaultContentWidth,
@@ -27,7 +34,9 @@ struct PathAtlasApp: App {
 
     private func recordLaunchVerification() {
         #if DEBUG
-        writeLaunchVerificationLog()
+        if !PathAtlasTestRuntime.isUnitTestHost {
+            writeLaunchVerificationLog()
+        }
         #endif
         if ProcessInfo.processInfo.environment["PATHATLAS_PRINT_BUILD_INFO"] == "1" {
             fputs("PathAtlas buildIdentifier=\(BuildInfo.buildIdentifier)\n", stderr)
@@ -62,4 +71,37 @@ struct PathAtlasApp: App {
         }
     }
     #endif
+}
+
+/// XCTest loads unit tests into PathAtlas.app (TEST_HOST). Hide the placeholder window immediately.
+private struct UnitTestHostPlaceholderView: View {
+    var body: some View {
+        Color.clear
+            .frame(width: 1, height: 1)
+            .accessibilityHidden(true)
+            .background(UnitTestHostWindowSuppressor())
+    }
+}
+
+private struct UnitTestHostWindowSuppressor: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        DispatchQueue.main.async {
+            NSApp.setActivationPolicy(.accessory)
+            for window in NSApp.windows {
+                window.setIsVisible(false)
+                window.orderOut(nil)
+            }
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async {
+            for window in NSApp.windows where window.isVisible {
+                window.setIsVisible(false)
+                window.orderOut(nil)
+            }
+        }
+    }
 }

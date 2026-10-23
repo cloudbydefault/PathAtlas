@@ -6,6 +6,7 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
     case fileTypes
     case intelligence
     case compare
+    case timeline
     case reports
 
     var id: String { rawValue }
@@ -17,6 +18,7 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .fileTypes: "File Types"
         case .intelligence: "Intelligence"
         case .compare: "Compare"
+        case .timeline: "Timeline"
         case .reports: "Reports"
         }
     }
@@ -28,20 +30,20 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .fileTypes: "doc.badge.gearshape"
         case .intelligence: "sparkles"
         case .compare: "arrow.left.arrow.right"
+        case .timeline: "clock.arrow.circlepath"
         case .reports: "doc.richtext"
         }
     }
 
     var isAvailable: Bool {
         switch self {
-        case .overview, .explorer, .fileTypes, .intelligence, .compare: true
-        case .reports: false
+        case .overview, .explorer, .fileTypes, .intelligence, .compare, .timeline, .reports: true
         }
     }
 
     var unavailableReason: String {
         switch self {
-        case .intelligence, .compare: ""
+        case .intelligence, .compare, .timeline: ""
         default: "Planned for a future release."
         }
     }

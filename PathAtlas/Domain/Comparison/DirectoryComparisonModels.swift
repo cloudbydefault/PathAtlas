@@ -136,6 +136,42 @@ struct DirectoryComparisonSide: Sendable, Hashable {
     let scanPhaseSummary: String
     let availabilitySummary: String
     let indexIsComplete: Bool
+    let snapshotID: UUID?
+    let sourceDisplayName: String
+
+    init(
+        rootID: UUID,
+        nodeID: Int64,
+        rootDisplayName: String,
+        folderDisplayName: String,
+        anchorRelativePath: String,
+        indexBuildToken: String?,
+        scanPhaseSummary: String,
+        availabilitySummary: String,
+        indexIsComplete: Bool,
+        snapshotID: UUID? = nil,
+        sourceDisplayName: String? = nil
+    ) {
+        self.rootID = rootID
+        self.nodeID = nodeID
+        self.rootDisplayName = rootDisplayName
+        self.folderDisplayName = folderDisplayName
+        self.anchorRelativePath = anchorRelativePath
+        self.indexBuildToken = indexBuildToken
+        self.scanPhaseSummary = scanPhaseSummary
+        self.availabilitySummary = availabilitySummary
+        self.indexIsComplete = indexIsComplete
+        self.snapshotID = snapshotID
+        if let sourceDisplayName {
+            self.sourceDisplayName = sourceDisplayName
+        } else if snapshotID != nil {
+            self.sourceDisplayName = "Historical snapshot"
+        } else {
+            self.sourceDisplayName = "Active index"
+        }
+    }
+
+    var isHistoricalSnapshot: Bool { snapshotID != nil }
 }
 
 struct ComparisonSideStats: Sendable, Equatable {
@@ -147,7 +183,7 @@ struct ComparisonSideStats: Sendable, Equatable {
     var logicalBytes: Int64 = 0
 }
 
-struct ComparisonSummary: Sendable, Equatable {
+struct ComparisonSummary: Sendable, Equatable, Codable {
     var matching: Int = 0
     var metadataDiffers: Int = 0
     var typeDiffers: Int = 0
@@ -164,6 +200,20 @@ struct ComparisonSummary: Sendable, Equatable {
     }
 }
 
+enum ComparisonLivePresence: String, Sendable, Hashable {
+    case notApplicable
+    case inCurrentIndex
+    case historicalMetadataOnly
+
+    var displayName: String {
+        switch self {
+        case .notApplicable: ""
+        case .inCurrentIndex: "In current index"
+        case .historicalMetadataOnly: "Historical metadata only"
+        }
+    }
+}
+
 struct ComparisonRow: Sendable, Identifiable, Hashable {
     let id: String
     let scopeRelativePath: String
@@ -171,6 +221,28 @@ struct ComparisonRow: Sendable, Identifiable, Hashable {
     let sideA: ComparisonNodeReference?
     let sideB: ComparisonNodeReference?
     let metadataDiffs: [ComparisonMetadataField]
+    var sideALivePresence: ComparisonLivePresence
+    var sideBLivePresence: ComparisonLivePresence
+
+    init(
+        id: String,
+        scopeRelativePath: String,
+        status: ComparisonEntryStatus,
+        sideA: ComparisonNodeReference?,
+        sideB: ComparisonNodeReference?,
+        metadataDiffs: [ComparisonMetadataField],
+        sideALivePresence: ComparisonLivePresence = .notApplicable,
+        sideBLivePresence: ComparisonLivePresence = .notApplicable
+    ) {
+        self.id = id
+        self.scopeRelativePath = scopeRelativePath
+        self.status = status
+        self.sideA = sideA
+        self.sideB = sideB
+        self.metadataDiffs = metadataDiffs
+        self.sideALivePresence = sideALivePresence
+        self.sideBLivePresence = sideBLivePresence
+    }
 }
 
 struct DirectoryComparisonResult: Sendable {

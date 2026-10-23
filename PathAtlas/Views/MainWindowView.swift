@@ -66,6 +66,10 @@ struct MainWindowView: View {
             IntelligenceView()
         case .compare:
             CompareView()
+        case .timeline:
+            TimelineView()
+        case .reports:
+            ReportsView()
         default:
             UnavailableSectionView(section: workspaceModel.selectedSection)
         }

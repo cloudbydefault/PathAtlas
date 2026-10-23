@@ -26,9 +26,11 @@ actor DirectoryComparisonCache {
         [
             sideA.rootID.uuidString,
             String(sideA.nodeID),
+            sideA.snapshotID?.uuidString ?? "live",
             sideA.indexBuildToken ?? "none",
             sideB.rootID.uuidString,
             String(sideB.nodeID),
+            sideB.snapshotID?.uuidString ?? "live",
             sideB.indexBuildToken ?? "none"
         ].joined(separator: "|")
     }

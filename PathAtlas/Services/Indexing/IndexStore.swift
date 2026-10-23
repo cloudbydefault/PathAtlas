@@ -20,7 +20,7 @@ actor IndexStore: IndexDatabaseLookup {
         return indices.appendingPathComponent("\(rootID.uuidString).sqlite", isDirectory: false)
     }
 
-    func database(for rootID: UUID) throws -> SQLiteIndexDatabase {
+    func database(for rootID: UUID) async throws -> SQLiteIndexDatabase {
         if let existing = databases[rootID] {
             return existing
         }
@@ -28,6 +28,13 @@ actor IndexStore: IndexDatabaseLookup {
         let db = SQLiteIndexDatabase(dbURL: url, rootID: rootID)
         databases[rootID] = db
         return db
+    }
+
+    func releaseDatabase(for rootID: UUID) async {
+        if let existing = databases[rootID] {
+            await existing.close()
+            databases[rootID] = nil
+        }
     }
 
     func removeIndex(for rootID: UUID) throws {
@@ -40,7 +47,7 @@ actor IndexStore: IndexDatabaseLookup {
     }
 
     func hasPersistedIndex(for rootID: UUID) async throws -> Bool {
-        let db = try database(for: rootID)
+        let db = try await database(for: rootID)
         return try await db.hasIndexContent()
     }
 }

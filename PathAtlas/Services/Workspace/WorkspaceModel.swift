@@ -30,10 +30,21 @@ final class WorkspaceModel {
     private(set) var comparisonPhase: ComparisonPhase = .idle
     private(set) var comparisonResult: DirectoryComparisonResult?
     private(set) var comparisonProgressMessage: String = ""
+    var timelineRootID: UUID?
+    private(set) var timelineManifest: RootSnapshotManifest?
+    var timelineSnapshotA: UUID?
+    var timelineSnapshotB: UUID?
+    private(set) var timelineComparisonResult: DirectoryComparisonResult?
+    private(set) var timelinePhase: ComparisonPhase = .idle
+    private(set) var timelineProgressMessage: String = ""
+    private(set) var timelineSnapshotPhase: TimelineSnapshotPhase = .idle
+    private(set) var reportExportPhase: ReportExportPhase = .idle
+    private(set) var reportPreview: ReportPreviewModel?
 
     private let persistence = WorkspacePersistence()
     private let bookmarks = SecurityScopedBookmarkService()
     private let indexStore = IndexStore()
+    private let snapshotStore = IndexSnapshotStore.shared
     private let indexBuilder = IndexBuildScanner()
     private let logger = Logger(subsystem: "com.pathatlas.app", category: "workspace")
 
@@ -43,6 +54,10 @@ final class WorkspaceModel {
     private var aiExplainTask: Task<Void, Never>?
     private var aiAskTask: Task<Void, Never>?
     private var comparisonTask: Task<Void, Never>?
+    private var timelineCompareTask: Task<Void, Never>?
+    private var reportExportTask: Task<Void, Never>?
+    private let reportGenerator = ReportGenerator()
+    private var userInitiatedRescanRootIDs = Set<UUID>()
     private var intelligenceTargetNodeID: Int64?
     private var intelligenceTargetRootID: UUID?
     private var aiContextKey: String?
@@ -120,6 +135,7 @@ final class WorkspaceModel {
     }
 
     func rescanRoot(_ id: UUID) {
+        userInitiatedRescanRootIDs.insert(id)
         indexReadyRootIDs.remove(id)
         startScan(for: id, forceRebuild: true)
     }
@@ -615,13 +631,32 @@ final class WorkspaceModel {
     }
 
     func comparisonOpenInExplorer(side: ComparisonTableSide, row: ComparisonRow) async {
+        let presence = side == .a ? row.sideALivePresence : row.sideBLivePresence
+        if presence == .historicalMetadataOnly { return }
+
         let reference: ComparisonNodeReference?
         switch side {
         case .a: reference = row.sideA
         case .b: reference = row.sideB
         }
         guard let reference else { return }
+
+        if presence == .inCurrentIndex || presence == .notApplicable {
+            if let live = await indexedNodeByRelativePath(reference.relativePath, rootID: reference.rootID) {
+                await navigateToNode(id: live.id, rootID: live.rootID)
+                return
+            }
+        }
         await navigateToNode(id: reference.nodeID, rootID: reference.rootID)
+    }
+
+    private func indexedNodeByRelativePath(_ relativePath: String, rootID: UUID) async -> IndexedNodeRow? {
+        do {
+            let db = try await indexStore.database(for: rootID)
+            return try await db.node(relativePath: relativePath)
+        } catch {
+            return nil
+        }
     }
 
     private func executeDirectoryComparison() async {
@@ -683,6 +718,204 @@ final class WorkspaceModel {
             availabilitySummary: root.availability.displayName,
             indexIsComplete: indexComplete
         )
+    }
+
+    // MARK: - Timeline / snapshots
+
+    func refreshTimelineManifest() async {
+        guard let rootID = timelineRootID else {
+            timelineManifest = nil
+            return
+        }
+        do {
+            timelineManifest = try await snapshotStore.manifest(for: rootID)
+            try await snapshotStore.cleanupPartialFiles(rootID: rootID)
+        } catch {
+            logger.error("Timeline manifest load failed: \(error.localizedDescription, privacy: .public)")
+            timelineManifest = RootSnapshotManifest(rootID: rootID)
+        }
+    }
+
+    func setTimelineHistoryEnabled(rootID: UUID, enabled: Bool) async {
+        do {
+            timelineManifest = try await snapshotStore.setScanHistoryEnabled(enabled, rootID: rootID)
+        } catch {
+            timelineSnapshotPhase = .failed(message: error.localizedDescription)
+        }
+    }
+
+    func setTimelineRetention(rootID: UUID, limit: Int) async {
+        do {
+            timelineManifest = try await snapshotStore.setRetentionLimit(limit, rootID: rootID)
+        } catch {
+            timelineSnapshotPhase = .failed(message: error.localizedDescription)
+        }
+    }
+
+    func saveTimelineSnapshot(for rootID: UUID) async {
+        timelineSnapshotPhase = .running
+        defer {
+            if case .running = timelineSnapshotPhase {
+                timelineSnapshotPhase = .idle
+            }
+        }
+        do {
+            guard indexReadyRootIDs.contains(rootID),
+                  let root = roots.first(where: { $0.id == rootID }),
+                  root.scanPhase == .completed else {
+                throw IndexSnapshotError.scanNotComplete
+            }
+            let dbURL = try await indexStore.databaseURL(for: rootID)
+            let db = try await indexStore.database(for: rootID)
+            let token = try await db.indexBuildToken() ?? UUID().uuidString
+            await indexStore.releaseDatabase(for: rootID)
+            _ = try await snapshotStore.createSnapshot(
+                rootID: rootID,
+                liveDatabaseURL: dbURL,
+                inventory: root.inventory,
+                indexBuildToken: token,
+                sourceScannedAt: root.inventory.scannedAt
+            )
+            _ = try? await indexStore.database(for: rootID)
+            await refreshTimelineManifest()
+        } catch {
+            timelineSnapshotPhase = .failed(message: error.localizedDescription)
+        }
+    }
+
+    func deleteTimelineSnapshot(rootID: UUID, snapshotID: UUID) async {
+        do {
+            try await snapshotStore.deleteSnapshot(rootID: rootID, snapshotID: snapshotID)
+            if timelineSnapshotA == snapshotID { timelineSnapshotA = nil }
+            if timelineSnapshotB == snapshotID { timelineSnapshotB = nil }
+            await refreshTimelineManifest()
+        } catch {
+            timelineSnapshotPhase = .failed(message: error.localizedDescription)
+        }
+    }
+
+    func compareTimelineSnapshots() async {
+        timelineCompareTask?.cancel()
+        timelineComparisonResult = nil
+        timelinePhase = .running(progress: 0, message: "Preparing snapshot comparison…")
+        timelineProgressMessage = "Preparing snapshot comparison…"
+
+        timelineCompareTask = Task { [weak self] in
+            guard let self else { return }
+            await self.executeTimelineComparison()
+        }
+    }
+
+    func cancelTimelineComparison() {
+        timelineCompareTask?.cancel()
+        timelineCompareTask = nil
+        Task { await DirectoryComparisonService.shared.cancelActiveComparison() }
+        if case .running = timelinePhase {
+            timelinePhase = .cancelled
+        }
+    }
+
+    private func executeTimelineComparison() async {
+        do {
+            guard let rootID = timelineRootID,
+                  let snapshotA = timelineSnapshotA,
+                  let snapshotB = timelineSnapshotB,
+                  let root = roots.first(where: { $0.id == rootID }) else {
+                timelinePhase = .failed(message: "Select two snapshots for the same root.")
+                return
+            }
+
+            let manifest = try await snapshotStore.manifest(for: rootID)
+            guard let recordA = manifest.completeSnapshots.first(where: { $0.id == snapshotA }),
+                  let recordB = manifest.completeSnapshots.first(where: { $0.id == snapshotB }) else {
+                timelinePhase = .failed(message: "One or both snapshots are unavailable.")
+                return
+            }
+
+            let snapshotDBA = try await snapshotStore.openSnapshotDatabase(rootID: rootID, snapshotID: snapshotA)
+            let snapshotDBB = try await snapshotStore.openSnapshotDatabase(rootID: rootID, snapshotID: snapshotB)
+            guard let nodeIDA = try await snapshotDBA.rootNodeID(),
+                  let nodeIDB = try await snapshotDBB.rootNodeID() else {
+                timelinePhase = .failed(message: "Snapshot index data is incomplete.")
+                return
+            }
+
+            let sideA = DirectoryComparisonSide(
+                rootID: rootID,
+                nodeID: nodeIDA,
+                rootDisplayName: root.record.displayName,
+                folderDisplayName: root.record.displayName,
+                anchorRelativePath: "",
+                indexBuildToken: recordA.indexBuildToken,
+                scanPhaseSummary: "Snapshot",
+                availabilitySummary: "Historical",
+                indexIsComplete: true,
+                snapshotID: recordA.id,
+                sourceDisplayName: "Snapshot · \(recordA.displayTitle)"
+            )
+            let sideB = DirectoryComparisonSide(
+                rootID: rootID,
+                nodeID: nodeIDB,
+                rootDisplayName: root.record.displayName,
+                folderDisplayName: root.record.displayName,
+                anchorRelativePath: "",
+                indexBuildToken: recordB.indexBuildToken,
+                scanPhaseSummary: "Snapshot",
+                availabilitySummary: "Historical",
+                indexIsComplete: true,
+                snapshotID: recordB.id,
+                sourceDisplayName: "Snapshot · \(recordB.displayTitle)"
+            )
+
+            let request = DirectoryComparisonRequest(sideA: sideA, sideB: sideB)
+            let result = try await DirectoryComparisonService.shared.compare(
+                request: request,
+                indexStore: indexStore
+            ) { progress, message in
+                Task { @MainActor in
+                    self.timelinePhase = .running(progress: progress, message: message)
+                    self.timelineProgressMessage = message
+                }
+            }
+            timelineComparisonResult = result
+            timelinePhase = .complete
+            timelineProgressMessage = ""
+        } catch is CancellationError {
+            timelinePhase = .cancelled
+            timelineProgressMessage = ""
+        } catch {
+            timelinePhase = .failed(message: error.localizedDescription)
+            timelineProgressMessage = ""
+        }
+        timelineCompareTask = nil
+    }
+
+    private func captureAutoSnapshotIfNeeded(rootID: UUID) async {
+        guard userInitiatedRescanRootIDs.remove(rootID) != nil else { return }
+        do {
+            let manifest = try await snapshotStore.manifest(for: rootID)
+            guard manifest.scanHistoryEnabled else { return }
+            guard let root = roots.first(where: { $0.id == rootID }),
+                  root.scanPhase == .completed,
+                  indexReadyRootIDs.contains(rootID) else { return }
+            let dbURL = try await indexStore.databaseURL(for: rootID)
+            let db = try await indexStore.database(for: rootID)
+            let token = try await db.indexBuildToken() ?? UUID().uuidString
+            await indexStore.releaseDatabase(for: rootID)
+            _ = try await snapshotStore.createSnapshot(
+                rootID: rootID,
+                liveDatabaseURL: dbURL,
+                inventory: root.inventory,
+                indexBuildToken: token,
+                sourceScannedAt: root.inventory.scannedAt
+            )
+            _ = try? await indexStore.database(for: rootID)
+            if timelineRootID == rootID {
+                await refreshTimelineManifest()
+            }
+        } catch {
+            logger.error("Auto snapshot failed: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     func searchComparisonFolders(rootID: UUID, query: String) async -> [IndexedNodeRow] {
@@ -1048,9 +1281,11 @@ final class WorkspaceModel {
             }
             try? await FolderIntelligenceService.shared.purgeCache(for: rootID)
             await DirectoryComparisonService.shared.invalidateCache(forRootID: rootID)
+            await captureAutoSnapshotIfNeeded(rootID: rootID)
             await refreshWorkspaceAggregates()
             refreshFolderIntelligenceAnalysis()
         } catch is CancellationError {
+            userInitiatedRescanRootIDs.remove(rootID)
             updateRoot(rootID) { $0.scanPhase = .cancelled }
         } catch let error as FileInventoryScanError {
             updateRoot(rootID) {
@@ -1084,5 +1319,209 @@ final class WorkspaceModel {
             updateRoot(overlap.rootA) { $0.overlapWarning = message }
             updateRoot(overlap.rootB) { $0.overlapWarning = message }
         }
+    }
+
+    // MARK: - Reports
+
+    func cancelReportExport() {
+        reportExportTask?.cancel()
+        reportExportTask = nil
+        Task { await reportGenerator.cancel() }
+        if case .running = reportExportPhase {
+            reportExportPhase = .cancelled
+        }
+    }
+
+    func refreshReportPreview(
+        category: ReportCategory,
+        format: ReportFormat,
+        sections: Set<ReportSection>,
+        privacy: ReportPrivacyOptions
+    ) async {
+        reportExportTask?.cancel()
+        reportExportPhase = .running(progress: 0, message: "Preparing preview…")
+        reportPreview = nil
+
+        reportExportTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let request = try await self.makeReportRequest(
+                    category: category,
+                    format: format,
+                    sections: sections,
+                    privacy: privacy
+                )
+                let context = try await self.reportContext(for: request)
+                let (_, preview) = try await self.reportGenerator.generate(
+                    request: request,
+                    database: context.database,
+                    rootDisplayName: context.rootDisplayName,
+                    scopeRelativePath: context.scopeRelativePath,
+                    indexBuildToken: context.indexBuildToken,
+                    scanTimestamp: context.scanTimestamp,
+                    indexIsComplete: context.indexIsComplete,
+                    scanPhaseSummary: context.scanPhaseSummary,
+                    intelligence: context.intelligence,
+                    progress: { progress, message in
+                        Task { @MainActor in
+                            self.reportExportPhase = .running(progress: progress, message: message)
+                        }
+                    }
+                )
+                await MainActor.run {
+                    self.reportPreview = preview
+                    self.reportExportPhase = .idle
+                }
+            } catch is CancellationError {
+                await MainActor.run { self.reportExportPhase = .cancelled }
+            } catch {
+                await MainActor.run {
+                    self.reportExportPhase = .failed(message: error.localizedDescription)
+                }
+            }
+            await MainActor.run { self.reportExportTask = nil }
+        }
+    }
+
+    func exportReport(
+        to destinationURL: URL,
+        category: ReportCategory,
+        format: ReportFormat,
+        sections: Set<ReportSection>,
+        privacy: ReportPrivacyOptions
+    ) async {
+        reportExportTask?.cancel()
+        reportExportPhase = .running(progress: 0, message: "Generating report…")
+
+        reportExportTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let request = try await self.makeReportRequest(
+                    category: category,
+                    format: format,
+                    sections: sections,
+                    privacy: privacy
+                )
+                let context = try await self.reportContext(for: request)
+                let (document, preview) = try await self.reportGenerator.generate(
+                    request: request,
+                    database: context.database,
+                    rootDisplayName: context.rootDisplayName,
+                    scopeRelativePath: context.scopeRelativePath,
+                    indexBuildToken: context.indexBuildToken,
+                    scanTimestamp: context.scanTimestamp,
+                    indexIsComplete: context.indexIsComplete,
+                    scanPhaseSummary: context.scanPhaseSummary,
+                    intelligence: context.intelligence,
+                    progress: { progress, message in
+                        Task { @MainActor in
+                            self.reportExportPhase = .running(progress: progress, message: message)
+                        }
+                    }
+                )
+                let data = try await self.reportGenerator.serialize(
+                    document: document,
+                    format: format,
+                    sections: sections,
+                    privacy: privacy
+                )
+                try ReportExportService.writeAtomically(data: data, to: destinationURL)
+                await MainActor.run {
+                    self.reportPreview = preview
+                    self.reportExportPhase = .complete
+                }
+            } catch is CancellationError {
+                await MainActor.run { self.reportExportPhase = .cancelled }
+            } catch {
+                await MainActor.run {
+                    self.reportExportPhase = .failed(message: error.localizedDescription)
+                }
+            }
+            await MainActor.run { self.reportExportTask = nil }
+        }
+    }
+
+    private struct ReportContext {
+        let database: SQLiteIndexDatabase
+        let rootDisplayName: String
+        let scopeRelativePath: String
+        let indexBuildToken: String?
+        let scanTimestamp: Date?
+        let indexIsComplete: Bool
+        let scanPhaseSummary: String
+        let intelligence: FolderIntelligenceReport?
+    }
+
+    private func makeReportRequest(
+        category: ReportCategory,
+        format: ReportFormat,
+        sections: Set<ReportSection>,
+        privacy: ReportPrivacyOptions
+    ) async throws -> ReportExportRequest {
+        guard let rootID = selectedRootID ?? explorerRootID else {
+            throw ReportError.indexNotReady
+        }
+        guard indexReadyRootIDs.contains(rootID) else {
+            throw ReportError.indexNotReady
+        }
+        let anchorNodeID: Int64
+        if let selected = explorer.selectedNodeID {
+            anchorNodeID = selected
+        } else if let rootNode = await rootIndexNodeID(for: rootID) {
+            anchorNodeID = rootNode
+        } else {
+            throw ReportError.indexNotReady
+        }
+
+        let comparison: DirectoryComparisonResult?
+        switch category {
+        case .comparison:
+            comparison = comparisonResult
+        case .timeline:
+            comparison = timelineComparisonResult
+        default:
+            comparison = nil
+        }
+        if category == .comparison, comparison == nil { throw ReportError.missingComparison }
+        if category == .timeline, comparison == nil { throw ReportError.missingComparison }
+
+        let token = try await indexStore.database(for: rootID).indexBuildToken() ?? ""
+        let intelligenceCache = FolderIntelligenceCache()
+        let intel = try intelligenceCache.load(rootID: rootID, nodeID: anchorNodeID, buildToken: token)
+        let deepCache = DeepScanCache()
+        let deep = try deepCache.load(rootID: rootID, folderNodeID: anchorNodeID, buildToken: token)
+
+        return ReportExportRequest(
+            category: category,
+            format: format,
+            rootID: rootID,
+            anchorNodeID: anchorNodeID,
+            sections: sections,
+            privacy: privacy,
+            comparisonResult: comparison,
+            intelligenceReport: intel ?? folderIntelligenceReport,
+            deepScanReport: deep ?? deepScanReport,
+            aiExplanation: privacy.includeAIExplanations ? aiExplanation : nil
+        )
+    }
+
+    private func reportContext(for request: ReportExportRequest) async throws -> ReportContext {
+        let db = try await indexStore.database(for: request.rootID)
+        guard let root = roots.first(where: { $0.id == request.rootID }) else {
+            throw ReportError.indexNotReady
+        }
+        let node = try await db.node(id: request.anchorNodeID)
+        let scopePath = node?.relativePath ?? ""
+        let complete = root.scanPhase == .completed
+        return ReportContext(
+            database: db,
+            rootDisplayName: root.record.displayName,
+            scopeRelativePath: scopePath,
+            indexBuildToken: try await db.indexBuildToken(),
+            scanTimestamp: root.inventory.scannedAt,
+            indexIsComplete: complete,
+            scanPhaseSummary: complete ? "Complete" : root.scanPhase.displayName,
+            intelligence: request.intelligenceReport
+        )
     }
 }

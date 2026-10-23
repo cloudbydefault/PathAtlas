@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.8.0 — 2025-10-15 (Release Candidate 1)
+
+### Added
+- Standalone Release build, install, and DMG packaging scripts (`build-release.sh`, `install-release.sh`, `package-dmg.sh`).
+- Apple Development signing, hardened runtime, isolated `DerivedData-Release`, and `docs/RELEASE.md`.
+
+## 0.7.0 — 2025-10-15
+
+### Added
+- **Reports** — export indexed metadata as HTML, PDF, Markdown, CSV, and JSON without rescanning or cloud upload.
+- Report types: Folder Overview, Detailed Inventory, Intelligence (cached Structural Intelligence / Deep Scan / optional session AI), Comparison, and Timeline (snapshot diffs).
+- Reports UI: type/format selection, section toggles, privacy controls, live preview, progress, cancellation, and native save panel.
+- Isolated `ReportExportTests` validating HTML escaping, CSV formula injection, JSON schema, PDF bytes, and fixture file output.
+
+## 0.6.1 — 2025-10-14
+
+### Added
+- **Structure Timeline** — metadata-only index snapshots per root via SQLite backup, retention, and snapshot-vs-snapshot comparison.
+- Timeline UI with scan history, manual **Save Snapshot**, auto-snapshot after user-initiated rescans when history is enabled.
+- Live-index navigation hints for historical comparison rows (current index vs metadata-only).
+
 ## 0.6.0 — 2025-10-14
 
 ### Added

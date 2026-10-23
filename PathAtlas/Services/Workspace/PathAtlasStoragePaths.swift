@@ -36,6 +36,22 @@ enum PathAtlasStoragePaths {
         return indices
     }
 
+    static func snapshotsDirectory(fileManager: FileManager = .default) throws -> URL {
+        let snapshots = try storageDirectory(fileManager: fileManager).appendingPathComponent("snapshots", isDirectory: true)
+        if !fileManager.fileExists(atPath: snapshots.path) {
+            try fileManager.createDirectory(at: snapshots, withIntermediateDirectories: true)
+        }
+        return snapshots
+    }
+
+    static func snapshotRootDirectory(rootID: UUID, fileManager: FileManager = .default) throws -> URL {
+        let dir = try snapshotsDirectory(fileManager: fileManager).appendingPathComponent(rootID.uuidString, isDirectory: true)
+        if !fileManager.fileExists(atPath: dir.path) {
+            try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir
+    }
+
     /// Prefix used by in-app test fixtures; safe to prune from production workspace.json.
     static let testFixtureDisplayNamePrefix = "PathAtlasExplorerSmoke-"
 

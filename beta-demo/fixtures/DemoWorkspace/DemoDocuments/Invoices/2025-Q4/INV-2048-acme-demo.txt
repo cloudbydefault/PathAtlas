@@ -1,0 +1,3 @@
+Invoice INV-2048 (fictional)
+Vendor: Acme Demo Supplies
+Amount: USD 1,280.00

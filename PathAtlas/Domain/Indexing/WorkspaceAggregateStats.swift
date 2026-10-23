@@ -12,7 +12,7 @@ struct RootBreakdownRow: Identifiable, Sendable, Equatable {
     let overlapNote: String?
 }
 
-struct ExtensionAggregateRow: Identifiable, Sendable, Equatable {
+struct ExtensionAggregateRow: Identifiable, Sendable, Equatable, Codable {
     var id: String { extensionKey }
     let extensionKey: String
     let fileCount: Int

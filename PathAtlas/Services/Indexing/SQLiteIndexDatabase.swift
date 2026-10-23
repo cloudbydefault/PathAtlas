@@ -20,22 +20,27 @@ actor SQLiteIndexDatabase {
     private var db: OpaquePointer?
     private let dbURL: URL
     private let rootID: UUID
+    private let readOnly: Bool
     private let logger = Logger(subsystem: "com.pathatlas.app", category: "index-db")
 
-    init(dbURL: URL, rootID: UUID) {
+    init(dbURL: URL, rootID: UUID, readOnly: Bool = false) {
         self.dbURL = dbURL
         self.rootID = rootID
+        self.readOnly = readOnly
     }
 
     func open() throws {
         if db != nil { return }
         var handle: OpaquePointer?
-        let flags = SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX
+        let flags = readOnly
+            ? (SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX)
+            : (SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX)
         let code = sqlite3_open_v2(dbURL.path, &handle, flags, nil)
         guard code == SQLITE_OK, let handle else {
             throw IndexDatabaseError.openFailed(String(cString: sqlite3_errmsg(handle)))
         }
         db = handle
+        guard !readOnly else { return }
         try exec("""
         CREATE TABLE IF NOT EXISTS meta (
             key TEXT PRIMARY KEY NOT NULL,
@@ -81,8 +86,20 @@ actor SQLiteIndexDatabase {
 
     func hasIndexContent() throws -> Bool {
         try open()
-        let count = try scalarInt("SELECT COUNT(*) FROM nodes WHERE root_id = '\(rootID.uuidString)';")
-        return count > 0
+        return try nodeCount() > 0
+    }
+
+    func nodeCount() throws -> Int {
+        try open()
+        let sql = "SELECT COUNT(*) FROM nodes WHERE root_id = ?;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw IndexDatabaseError.prepareFailed(errorMessage)
+        }
+        defer { sqlite3_finalize(statement) }
+        SQLiteHelpers.bindText(statement, 1, rootID.uuidString)
+        guard sqlite3_step(statement) == SQLITE_ROW else { return 0 }
+        return Int(sqlite3_column_int64(statement, 0))
     }
 
     func insertNode(
@@ -175,6 +192,20 @@ actor SQLiteIndexDatabase {
     func rootNodeID() throws -> Int64? {
         try open()
         return try querySingleNodeID(parentID: nil)
+    }
+
+    func node(relativePath: String) throws -> IndexedNodeRow? {
+        try open()
+        let sql = "SELECT * FROM nodes WHERE root_id = ? AND relative_path = ? LIMIT 1;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw IndexDatabaseError.prepareFailed(errorMessage)
+        }
+        defer { sqlite3_finalize(statement) }
+        SQLiteHelpers.bindText(statement, 1, rootID.uuidString)
+        SQLiteHelpers.bindText(statement, 2, relativePath)
+        guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
+        return row(from: statement)
     }
 
     func node(id: Int64) throws -> IndexedNodeRow? {

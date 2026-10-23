@@ -1,6 +1,16 @@
 # PathAtlas Implementation Status
 
-## v0.6.0 (current)
+## v0.6.1 (current)
+
+| Area | Status |
+|------|--------|
+| Index snapshots (SQLite backup, manifest, retention) | Done |
+| Timeline UI + snapshot comparison (reuses diff engine) | Done |
+| Auto-snapshot on user rescan when history enabled | Done |
+| `IndexSnapshotTests` + production storage isolation | Done |
+| User UAT (Version-A timeline workflow) | **Pending your confirmation** |
+
+## v0.6.0
 
 | Area | Status |
 |------|--------|
@@ -8,7 +18,6 @@
 | Compare UI (filters, pagination, A/B stats, Explorer/Finder) | Done |
 | Comparison cache + invalidation on rescan | Done |
 | `DirectoryComparisonTests` incl. 10k perf fixture | Done |
-| User UAT on real multi-root compares | **Pending your confirmation** |
 
 ## v0.5.1
 

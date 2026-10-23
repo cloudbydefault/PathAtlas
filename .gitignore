@@ -1,8 +1,27 @@
 PathAtlas/App/BuildInfo.generated.swift
 build/
 DerivedData/
+dist/
+*.dmg
+*.dmg.sha256
 *.xcuserstate
 xcuserdata/
 .DS_Store
 PathAtlas.xcodeproj/
 *.xcresult
+
+# Local demo workspace for beta screenshots (fixtures may be tracked; storage is not).
+beta-demo/storage/
+beta-demo/capture-log/
+
+# User data and exports (never commit).
+**/workspace.json
+**/indices/
+**/snapshots/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# Logs and diagnostics.
+*.log
+last-launch.log

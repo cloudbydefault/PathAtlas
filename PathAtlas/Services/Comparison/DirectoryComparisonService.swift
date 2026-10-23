@@ -20,7 +20,7 @@ actor DirectoryComparisonService {
 
     func compare(
         request: DirectoryComparisonRequest,
-        indexStore: some IndexDatabaseLookup,
+        resolver: ComparisonDatabaseResolver,
         useCache: Bool = true,
         progress: (@Sendable (Double, String) -> Void)? = nil
     ) async throws -> DirectoryComparisonResult {
@@ -34,7 +34,7 @@ actor DirectoryComparisonService {
         }
 
         let task = Task {
-            try await self.runComparison(request: request, indexStore: indexStore, cacheKey: cacheKey, progress: progress)
+            try await self.runComparison(request: request, resolver: resolver, cacheKey: cacheKey, progress: progress)
         }
         activeTask = task
         defer { activeTask = nil }
@@ -47,7 +47,7 @@ actor DirectoryComparisonService {
 
     private func runComparison(
         request: DirectoryComparisonRequest,
-        indexStore: some IndexDatabaseLookup,
+        resolver: ComparisonDatabaseResolver,
         cacheKey: String,
         progress: (@Sendable (Double, String) -> Void)?
     ) async throws -> DirectoryComparisonResult {
@@ -61,7 +61,7 @@ actor DirectoryComparisonService {
 
         progress?(0.05, "Loading Side A…")
         try Task.checkCancellation()
-        let dbA = try await indexStore.database(for: request.sideA.rootID)
+        let dbA = try await resolver.database(for: request.sideA)
         let entriesA = try await loadEntries(
             database: dbA,
             side: request.sideA,
@@ -72,7 +72,7 @@ actor DirectoryComparisonService {
 
         progress?(0.52, "Loading Side B…")
         try Task.checkCancellation()
-        let dbB = try await indexStore.database(for: request.sideB.rootID)
+        let dbB = try await resolver.database(for: request.sideB)
         let entriesB = try await loadEntries(
             database: dbB,
             side: request.sideB,
@@ -83,7 +83,20 @@ actor DirectoryComparisonService {
 
         progress?(0.96, "Diffing…")
         try Task.checkCancellation()
-        let (rows, summary) = DirectoryComparisonEngine.buildRows(entriesA: entriesA, entriesB: entriesB)
+        var (rows, summary) = DirectoryComparisonEngine.buildRows(entriesA: entriesA, entriesB: entriesB)
+
+        if request.sideA.isHistoricalSnapshot || request.sideB.isHistoricalSnapshot {
+            warnings.append("Historical snapshots preserve indexed metadata only. PathAtlas is not a backup tool and cannot recover removed file contents.")
+            if request.sideA.rootID == request.sideB.rootID {
+                let liveDB = try? await resolver.liveDatabase(for: request.sideA.rootID)
+                rows = try await ComparisonNavigationEnricher.enrich(
+                    rows: rows,
+                    sideAIsSnapshot: request.sideA.isHistoricalSnapshot,
+                    sideBIsSnapshot: request.sideB.isHistoricalSnapshot,
+                    liveDatabase: liveDB
+                )
+            }
+        }
 
         if warnings.contains(where: { $0.contains("incomplete") || $0.contains("failed") || $0.contains("unavailable") }) {
             warnings.append("Comparison uses indexed metadata only; results may be incomplete until both sides finish scanning.")
@@ -185,7 +198,38 @@ actor DirectoryComparisonService {
         if side.indexBuildToken == nil {
             items.append("Side \(label) is missing an index build token; cache invalidation may be unreliable.")
         }
+        if side.isHistoricalSnapshot {
+            items.append("Side \(label) (\(side.sourceDisplayName)) is a read-only historical snapshot.")
+        }
         return items
+    }
+}
+
+extension DirectoryComparisonService {
+    func compare(
+        request: DirectoryComparisonRequest,
+        liveLookup: some IndexDatabaseLookup,
+        snapshotStore: IndexSnapshotStore = .shared,
+        useCache: Bool = true,
+        progress: (@Sendable (Double, String) -> Void)? = nil
+    ) async throws -> DirectoryComparisonResult {
+        let resolver = ComparisonDatabaseResolver(liveLookup: liveLookup, snapshotStore: snapshotStore)
+        return try await compare(request: request, resolver: resolver, useCache: useCache, progress: progress)
+    }
+
+    func compare(
+        request: DirectoryComparisonRequest,
+        indexStore: IndexStore,
+        useCache: Bool = true,
+        progress: (@Sendable (Double, String) -> Void)? = nil
+    ) async throws -> DirectoryComparisonResult {
+        try await compare(
+            request: request,
+            liveLookup: indexStore,
+            snapshotStore: .shared,
+            useCache: useCache,
+            progress: progress
+        )
     }
 }
 

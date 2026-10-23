@@ -87,11 +87,16 @@ if [[ -x "$VERIFY_STORAGE" ]]; then
 fi
 
 echo "==> Running unit tests — full log: ${TEST_LOG}"
+echo "    Host: PathAtlas.app (TEST_HOST); main window suppressed; storage → PathAtlasTestStorage-<pid>"
+echo "    UI tests (PathAtlasUITests) are not run — use xcodebuild test without -only-testing to include them."
 if ! xcodebuild \
   -scheme PathAtlas \
   -project PathAtlas.xcodeproj \
   -destination 'platform=macOS' \
   -derivedDataPath "$DERIVED" \
+  CODE_SIGNING_ALLOWED=NO \
+  CODE_SIGN_IDENTITY=- \
+  -parallel-testing-enabled NO \
   -only-testing:PathAtlasTests \
   test >"$TEST_LOG" 2>&1; then
   echo "ERROR: xcodebuild test failed (exit $?)" >&2
@@ -126,10 +131,16 @@ if [[ "$(stat -f '%m' "$EXEC")" != "$EXEC_MTIME" ]]; then
   echo "    Note: executable timestamp changed during test (rebuilt)."
 fi
 
-echo "==> Stopping previously running PathAtlas instances"
+echo "==> Stopping test host and any running PathAtlas instances"
 pkill -x PathAtlas 2>/dev/null || true
 sleep 1
 rm -f "$LAUNCH_LOG" 2>/dev/null || true
+
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+if [[ -x "$LSREGISTER" ]]; then
+  echo "==> Registering bundle with Launch Services"
+  "$LSREGISTER" -f -R -trusted "$RESOLVED_APP" >/dev/null 2>&1 || true
+fi
 
 echo "==> Launching: open -n \"${RESOLVED_APP}\""
 open -n "$RESOLVED_APP"
