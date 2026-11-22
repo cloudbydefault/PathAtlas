@@ -69,8 +69,15 @@ actor SQLiteIndexDatabase {
         CREATE INDEX IF NOT EXISTS idx_nodes_extension ON nodes(root_id, extension);
         CREATE INDEX IF NOT EXISTS idx_nodes_kind ON nodes(root_id, kind);
         CREATE INDEX IF NOT EXISTS idx_nodes_abs ON nodes(absolute_path);
+        CREATE INDEX IF NOT EXISTS idx_nodes_relative ON nodes(root_id, relative_path);
         """)
         try setMeta("root_id", rootID.uuidString)
+    }
+
+    /// Idempotent index for large inventory exports (existing indexes, no rescan).
+    func ensureExportQueryIndexes() throws {
+        try open()
+        try exec("CREATE INDEX IF NOT EXISTS idx_nodes_relative ON nodes(root_id, relative_path);")
     }
 
     func close() {
@@ -641,29 +648,34 @@ actor SQLiteIndexDatabase {
         let fileExtension: String?
     }
 
-    /// Streams indexed entries under `anchorNodeID` for directory comparison (metadata only).
+    /// Indexed entries under `anchorNodeID`, excluding the anchor row (inventory / comparison).
+    /// Uses indexed `relative_path` prefix or O(1) full-root totals — not a recursive CTE.
     func countComparisonSubtreeRecords(under anchorNodeID: Int64) throws -> Int {
+        let scope = try resolveExportSubtreeScope(anchorNodeID: anchorNodeID)
+        try ensureExportQueryIndexes()
         try open()
-        let sql = """
-        WITH RECURSIVE subtree(id) AS (
-            SELECT ?
-            UNION ALL
-            SELECT n.id FROM nodes n
-            INNER JOIN subtree s ON n.parent_id = s.id
-            WHERE n.root_id = ?
-        )
-        SELECT COUNT(*) FROM nodes
-        WHERE root_id = ? AND id IN (SELECT id FROM subtree) AND id != ?;
-        """
+        let sql: String
+        if scope.isIndexedRoot {
+            sql = "SELECT COUNT(*) FROM nodes WHERE root_id = ? AND id != ?;"
+        } else {
+            sql = """
+            SELECT COUNT(*) FROM nodes
+            WHERE root_id = ? AND id != ? AND relative_path LIKE ? ESCAPE '\\';
+            """
+        }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
             throw IndexDatabaseError.prepareFailed(errorMessage)
         }
         defer { sqlite3_finalize(statement) }
-        sqlite3_bind_int64(statement, 1, anchorNodeID)
-        SQLiteHelpers.bindText(statement, 2, rootID.uuidString)
-        SQLiteHelpers.bindText(statement, 3, rootID.uuidString)
-        sqlite3_bind_int64(statement, 4, anchorNodeID)
+        var bind: Int32 = 1
+        SQLiteHelpers.bindText(statement, bind, rootID.uuidString)
+        bind += 1
+        sqlite3_bind_int64(statement, bind, anchorNodeID)
+        bind += 1
+        if !scope.isIndexedRoot {
+            SQLiteHelpers.bindText(statement, bind, scope.descendantPathLikePattern)
+        }
         guard sqlite3_step(statement) == SQLITE_ROW else { return 0 }
         return Int(sqlite3_column_int(statement, 0))
     }
@@ -682,49 +694,148 @@ actor SQLiteIndexDatabase {
         batchSize: Int = 512,
         handler: (ComparisonSubtreeRecord) throws -> Void
     ) throws {
-        try open()
-        let sql = """
-        WITH RECURSIVE subtree(id) AS (
-            SELECT ?
-            UNION ALL
-            SELECT n.id FROM nodes n
-            INNER JOIN subtree s ON n.parent_id = s.id
-            WHERE n.root_id = ?
-        )
-        SELECT id, relative_path, absolute_path, name, kind, logical_size, allocated_size, modification_date, extension
-        FROM nodes
-        WHERE root_id = ? AND id IN (SELECT id FROM subtree) AND id != ?
-        ORDER BY relative_path COLLATE NOCASE;
-        """
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
-            throw IndexDatabaseError.prepareFailed(errorMessage)
-        }
-        defer { sqlite3_finalize(statement) }
-        sqlite3_bind_int64(statement, 1, anchorNodeID)
-        SQLiteHelpers.bindText(statement, 2, rootID.uuidString)
-        SQLiteHelpers.bindText(statement, 3, rootID.uuidString)
-        sqlite3_bind_int64(statement, 4, anchorNodeID)
+        try ensureExportQueryIndexes()
+        try forEachExportSubtreeDepthFirst(under: anchorNodeID, batchSize: batchSize, handler: handler)
+    }
 
-        var processed = 0
-        while sqlite3_step(statement) == SQLITE_ROW {
+    func exportSubtreeScan(
+        under anchorNodeID: Int64,
+        batchSize: Int = 512,
+        isCancelled: @Sendable () -> Bool = { false },
+        handler: @Sendable (ComparisonSubtreeRecord) throws -> Void
+    ) async throws {
+        try ensureExportQueryIndexes()
+        try open()
+        guard try node(id: anchorNodeID) != nil else { return }
+        var stack: [Int64] = []
+        let topLevel = try children(of: anchorNodeID, sort: .nameAscending)
+        for child in topLevel.reversed() {
+            stack.append(child.id)
+        }
+        var processedInBatch = 0
+        while let nodeID = stack.popLast() {
+            if isCancelled() { throw ReportError.cancelled }
+            try Task.checkCancellation()
+            guard let row = try node(id: nodeID) else { continue }
             let record = ComparisonSubtreeRecord(
-                id: sqlite3_column_int64(statement, 0),
-                relativePath: SQLiteHelpers.stringColumn(statement, 1),
-                absolutePath: SQLiteHelpers.stringColumn(statement, 2),
-                name: SQLiteHelpers.stringColumn(statement, 3),
-                kind: IndexedNodeKind(rawValue: Int(sqlite3_column_int(statement, 4))) ?? .file,
-                logicalSize: sqlite3_column_int64(statement, 5),
-                allocatedSize: sqlite3_column_int64(statement, 6),
-                modificationDate: SQLiteHelpers.dateColumn(statement, 7),
-                fileExtension: SQLiteHelpers.optionalStringColumn(statement, 8)
+                id: row.id,
+                relativePath: row.relativePath,
+                absolutePath: row.absolutePath,
+                name: row.name,
+                kind: row.kind,
+                logicalSize: row.logicalSize,
+                allocatedSize: row.allocatedSize,
+                modificationDate: row.modificationDate,
+                fileExtension: row.fileExtension
+            )
+            try handler(record)
+            processedInBatch += 1
+            if row.kind == .directory || row.kind == .package {
+                let children = try children(of: row.id, sort: .nameAscending)
+                for child in children.reversed() {
+                    stack.append(child.id)
+                }
+            }
+            if processedInBatch >= batchSize {
+                processedInBatch = 0
+                await Task.yield()
+            }
+        }
+    }
+
+    /// Depth-first walk using `parent_id` index — first row without a full-tree sort or recursive CTE.
+    func forEachExportSubtreeDepthFirst(
+        under anchorNodeID: Int64,
+        batchSize: Int = 512,
+        handler: (ComparisonSubtreeRecord) throws -> Void
+    ) throws {
+        try open()
+        guard try node(id: anchorNodeID) != nil else { return }
+        var stack: [Int64] = []
+        let topLevel = try children(of: anchorNodeID, sort: .nameAscending)
+        for child in topLevel.reversed() {
+            stack.append(child.id)
+        }
+        var processed = 0
+        while let nodeID = stack.popLast() {
+            guard let row = try node(id: nodeID) else { continue }
+            let record = ComparisonSubtreeRecord(
+                id: row.id,
+                relativePath: row.relativePath,
+                absolutePath: row.absolutePath,
+                name: row.name,
+                kind: row.kind,
+                logicalSize: row.logicalSize,
+                allocatedSize: row.allocatedSize,
+                modificationDate: row.modificationDate,
+                fileExtension: row.fileExtension
             )
             try handler(record)
             processed += 1
+            if row.kind == .directory || row.kind == .package {
+                let children = try children(of: row.id, sort: .nameAscending)
+                for child in children.reversed() {
+                    stack.append(child.id)
+                }
+            }
             if processed % batchSize == 0 {
-                // Yield point for cooperative cancellation in caller.
+                // Cooperative cancellation — caller should yield between batches.
             }
         }
+    }
+
+    /// Milliseconds until the first export row is delivered (performance tests).
+    func measureExportFirstRowLatencyMs(under anchorNodeID: Int64) throws -> Double {
+        let start = CFAbsoluteTimeGetCurrent()
+        do {
+            try forEachExportSubtreeDepthFirst(under: anchorNodeID, batchSize: 1) { _ in
+                throw ExportProbe.stopAfterFirstRow
+            }
+        } catch ExportProbe.stopAfterFirstRow {
+            return (CFAbsoluteTimeGetCurrent() - start) * 1000
+        }
+        return (CFAbsoluteTimeGetCurrent() - start) * 1000
+    }
+
+    private enum ExportProbe: Error {
+        case stopAfterFirstRow
+    }
+
+    private struct ExportSubtreeScope {
+        let anchorNodeID: Int64
+        let isIndexedRoot: Bool
+        let descendantPathLikePattern: String
+    }
+
+    private func resolveExportSubtreeScope(anchorNodeID: Int64) throws -> ExportSubtreeScope {
+        try open()
+        guard let anchor = try node(id: anchorNodeID) else {
+            return ExportSubtreeScope(
+                anchorNodeID: anchorNodeID,
+                isIndexedRoot: false,
+                descendantPathLikePattern: ""
+            )
+        }
+        let isRoot = anchor.parentID == nil
+        let pattern: String
+        if isRoot {
+            pattern = ""
+        } else {
+            pattern = Self.likeDescendantPattern(for: anchor.relativePath)
+        }
+        return ExportSubtreeScope(
+            anchorNodeID: anchorNodeID,
+            isIndexedRoot: isRoot,
+            descendantPathLikePattern: pattern
+        )
+    }
+
+    private static func likeDescendantPattern(for relativePath: String) -> String {
+        let escaped = relativePath
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "%", with: "\\%")
+            .replacingOccurrences(of: "_", with: "\\_")
+        return escaped + "/%"
     }
 
     func findFilesNamedInSubtree(under nodeID: Int64, names: [String], limit: Int = 24) throws -> [IndexedNodeRow] {

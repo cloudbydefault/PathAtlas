@@ -10,6 +10,7 @@
 ### Fixed
 - Inspector no longer shows perpetual “Analyzing…” after index complete.
 - Inventory export no longer starts background intelligence work before save.
+- Large inventory export startup: avoid duplicate recursive subtree `COUNT`s; stream via `parent_id` depth-first walk (no full-tree `ORDER BY` before first row); reuse setup-sheet total; show progress immediately.
 
 ## 1.0.0 — 2025-11-22 (Beta 1)
 

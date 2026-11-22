@@ -1793,6 +1793,7 @@ final class WorkspaceModel {
             let db = try await indexStore.database(for: rootID)
             let count = try await db.countComparisonSubtreeRecords(under: anchorID)
             explorerInventoryExport.indexedItemCount = count
+            explorerInventoryExport.exportAnchorNodeID = anchorID
         } catch {
             explorerInventoryExport.setupError = error.localizedDescription
         }
@@ -1911,7 +1912,18 @@ final class WorkspaceModel {
             scanPhaseSummary: context.scanPhaseSummary
         )
 
-        let indexedScopeCount = try await context.database.countComparisonSubtreeRecords(under: rootNodeID)
+        let cachedTotal: Int? = {
+            if explorerInventoryExport.exportAnchorNodeID == rootNodeID {
+                return explorerInventoryExport.indexedItemCount
+            }
+            return nil
+        }()
+        let indexedScopeCount: Int
+        if let cachedTotal {
+            indexedScopeCount = cachedTotal
+        } else {
+            indexedScopeCount = try await context.database.countComparisonSubtreeRecords(under: rootNodeID)
+        }
         let cancelCheck: @Sendable () -> Bool = { Task.isCancelled }
 
         let progress: StreamingInventoryProgressHandler = { [weak self] fraction, processed, total, status in
@@ -1926,6 +1938,13 @@ final class WorkspaceModel {
             }
         }
 
+        explorerInventoryExport.phase = .exporting(
+            progress: 0,
+            processed: 0,
+            total: indexedScopeCount,
+            status: "Preparing stream…"
+        )
+
         let streamResult: StreamingInventoryExportResult
         switch format {
         case .csv:
@@ -1936,6 +1955,7 @@ final class WorkspaceModel {
                 privacy: privacy,
                 destinationURL: destinationURL,
                 indexIsComplete: context.indexIsComplete,
+                totalEstimate: indexedScopeCount,
                 isCancelled: cancelCheck,
                 progress: progress
             )
@@ -1947,6 +1967,7 @@ final class WorkspaceModel {
                 privacy: privacy,
                 destinationURL: destinationURL,
                 indexIsComplete: context.indexIsComplete,
+                totalEstimate: indexedScopeCount,
                 isCancelled: cancelCheck,
                 progress: progress
             )
@@ -2149,6 +2170,7 @@ final class WorkspaceModel {
                             self.reportExportPhase = .running(progress: progress, message: message)
                         }
                     }
+                    let rowEstimate = try await context.database.countComparisonSubtreeRecords(under: request.anchorNodeID)
                     let result: StreamingInventoryExportResult
                     if format == .csv {
                         result = try await ReportStreamingInventoryExporter.exportCSV(
@@ -2158,6 +2180,7 @@ final class WorkspaceModel {
                             privacy: privacy,
                             destinationURL: destinationURL,
                             indexIsComplete: context.indexIsComplete,
+                            totalEstimate: rowEstimate,
                             isCancelled: cancelCheck,
                             progress: progress
                         )
@@ -2169,6 +2192,7 @@ final class WorkspaceModel {
                             privacy: privacy,
                             destinationURL: destinationURL,
                             indexIsComplete: context.indexIsComplete,
+                            totalEstimate: rowEstimate,
                             isCancelled: cancelCheck,
                             progress: progress
                         )

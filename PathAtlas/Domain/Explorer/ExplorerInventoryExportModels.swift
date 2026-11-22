@@ -52,6 +52,8 @@ final class ExplorerInventoryExportUIState {
     var includeHiddenEntries = false
 
     var indexedItemCount: Int?
+    /// Cached scope anchor used for `indexedItemCount` (avoids recount at export).
+    var exportAnchorNodeID: Int64?
     var isLoadingIndexedCount = false
     var setupError: String?
     var savePanelError: String?
@@ -65,6 +67,7 @@ final class ExplorerInventoryExportUIState {
         exportScope = .entireRoot
         includeHiddenEntries = false
         indexedItemCount = nil
+        exportAnchorNodeID = nil
         isLoadingIndexedCount = false
         setupError = nil
         savePanelError = nil

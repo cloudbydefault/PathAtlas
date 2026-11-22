@@ -55,6 +55,7 @@ final class ExplorerInventoryExportFlowTests: XCTestCase {
             privacy: ReportPrivacyOptions(),
             destinationURL: out,
             indexIsComplete: true,
+            totalEstimate: fileCount,
             isCancelled: { false },
             progress: { _, _, _, _ in }
         )
