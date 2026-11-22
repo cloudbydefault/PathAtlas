@@ -84,7 +84,7 @@ struct MainWindowView: View {
         case .fileTypes:
             FileTypesView()
         case .intelligence:
-            IntelligenceView()
+            ExplorerView()
         }
     }
 

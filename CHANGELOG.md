@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased (PR #5 — export fix branch)
+
+### Changed
+- **Explorer → Export Inventory:** In-app setup sheet first, then native Save panel after explicit “Choose save location…” (no menu-modal `runModal`).
+- **Explorer:** Removed Intelligence analysis, Deep Scan, and “Understand This Folder” from the product UI; inspector shows metadata only.
+- Reports UI no longer offers the Intelligence report type or AI/Deep Scan privacy toggles.
+
+### Fixed
+- Inspector no longer shows perpetual “Analyzing…” after index complete.
+- Inventory export no longer starts background intelligence work before save.
+
 ## 1.0.0 — 2025-11-22 (Beta 1)
 
 ### Added

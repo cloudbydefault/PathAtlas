@@ -25,25 +25,73 @@ enum ExplorerInventoryExportPhase: Equatable, Sendable {
     case cancelled
 }
 
+enum ExplorerInventoryExportScope: String, CaseIterable, Identifiable, Sendable {
+    case entireRoot
+    case selectedFolder
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .entireRoot: "Entire indexed root"
+        case .selectedFolder: "Selected folder only"
+        }
+    }
+}
+
 @MainActor
 @Observable
 final class ExplorerInventoryExportUIState {
-    var isSheetPresented = false
+    var isSetupSheetPresented = false
+    var isProgressSheetPresented = false
     var phase: ExplorerInventoryExportPhase = .idle
-    var activeRootID: UUID?
-    var activeFormat: ReportFormat?
 
-    func resetForNewExport(rootID: UUID, format: ReportFormat) {
+    var activeRootID: UUID?
+    var selectedFormat: ReportFormat = .csv
+    var exportScope: ExplorerInventoryExportScope = .entireRoot
+    var includeHiddenEntries = false
+
+    var indexedItemCount: Int?
+    var isLoadingIndexedCount = false
+    var setupError: String?
+    var savePanelError: String?
+
+    /// After setup dismiss, run native save panel (no `Task.sleep`).
+    var pendingNativeSavePanel = false
+
+    func openSetup(for rootID: UUID) {
         activeRootID = rootID
-        activeFormat = format
-        phase = .exporting(progress: 0, processed: 0, total: 0, status: "Preparing…")
-        isSheetPresented = true
+        selectedFormat = .csv
+        exportScope = .entireRoot
+        includeHiddenEntries = false
+        indexedItemCount = nil
+        isLoadingIndexedCount = false
+        setupError = nil
+        savePanelError = nil
+        pendingNativeSavePanel = false
+        phase = .idle
+        isSetupSheetPresented = true
+        isProgressSheetPresented = false
     }
 
-    func dismiss() {
-        isSheetPresented = false
+    func requestNativeSavePanel() {
+        pendingNativeSavePanel = true
+        isSetupSheetPresented = false
+    }
+
+    func beginProgressExport() {
+        isProgressSheetPresented = true
+        phase = .exporting(progress: 0, processed: 0, total: 0, status: "Preparing…")
+    }
+
+    func dismissAll() {
+        isSetupSheetPresented = false
+        isProgressSheetPresented = false
         phase = .idle
         activeRootID = nil
-        activeFormat = nil
+        pendingNativeSavePanel = false
+        setupError = nil
+        savePanelError = nil
     }
+
 }

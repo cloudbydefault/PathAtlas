@@ -3,7 +3,6 @@ import SwiftUI
 struct ExplorerActionBar: View {
     @Environment(WorkspaceModel.self) private var workspaceModel
     let rootID: UUID
-    @Binding var showUnderstandSheet: Bool
     @State private var copyOutcome: CopySummaryOutcome?
 
     var body: some View {
@@ -18,9 +17,8 @@ struct ExplorerActionBar: View {
 
     private var expandedBar: some View {
         HStack(spacing: PathAtlasDesign.Spacing.md) {
-            exportMenu
+            exportButton
             summaryButton(fullLabel: true)
-            understandButton(fullLabel: true)
             backupButton(fullLabel: true)
             Spacer(minLength: 0)
             treeResetButton
@@ -29,40 +27,23 @@ struct ExplorerActionBar: View {
 
     private var compactBar: some View {
         HStack(spacing: PathAtlasDesign.Spacing.sm) {
-            exportMenu
-            Menu {
-                Button {
-                    Task { await runCopySummary() }
-                } label: {
-                    Label("Copy Summary to Clipboard", systemImage: "doc.on.doc")
-                }
-                Button { showUnderstandSheet = true } label: {
-                    Label("Understand This Folder", systemImage: "sparkles")
-                }
-                Button { workspaceModel.beginBackupForExplorerRoot(rootID) } label: {
-                    Label("Back Up This Folder", systemImage: "externaldrive")
-                }
-            } label: {
-                Label("More actions", systemImage: "ellipsis.circle")
-            }
-            .menuStyle(.borderlessButton)
+            exportButton
+            summaryButton(fullLabel: false)
+            backupButton(fullLabel: false)
             Spacer(minLength: 0)
             treeResetButton
         }
     }
 
-    private var exportMenu: some View {
-        Menu {
-            ForEach(ReportFormat.allCases.filter { $0.isSupported(for: .detailedInventory) }) { format in
-                Button(format.displayName) {
-                    workspaceModel.startExplorerInventoryExport(rootID: rootID, format: format)
-                }
-            }
+    private var exportButton: some View {
+        Button {
+            workspaceModel.presentExplorerInventoryExportSetup(rootID: rootID)
         } label: {
             Label("Export Inventory", systemImage: "square.and.arrow.up")
         }
-        .menuStyle(.borderlessButton)
-        .help("Export a complete inventory (CSV or JSON recommended)")
+        .buttonStyle(.bordered)
+        .accessibilityIdentifier("explorer.exportInventory")
+        .help("Export complete CSV or JSON inventory for this indexed root")
     }
 
     private var copySummaryLabel: String {
@@ -101,16 +82,6 @@ struct ExplorerActionBar: View {
             try? await Task.sleep(for: .seconds(2.5))
             if copyOutcome == .copied { copyOutcome = nil }
         }
-    }
-
-    private func understandButton(fullLabel: Bool) -> some View {
-        Button {
-            showUnderstandSheet = true
-        } label: {
-            Label(fullLabel ? "Understand This Folder" : "Understand", systemImage: "sparkles")
-        }
-        .help("Explain what this folder contains using on-device intelligence")
-        .keyboardShortcut("u", modifiers: [.command, .shift])
     }
 
     private func backupButton(fullLabel: Bool) -> some View {

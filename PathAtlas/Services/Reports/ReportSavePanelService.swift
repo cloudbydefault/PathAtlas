@@ -1,5 +1,6 @@
 import AppKit
 import UniformTypeIdentifiers
+import os
 
 struct ReportSavePanelConfiguration: Sendable {
     let defaultFilename: String
@@ -18,10 +19,9 @@ enum ReportSavePanelService {
 
 @MainActor
 private enum LiveReportSavePanelPresenter {
-    /// Presents after the current runloop turn so SwiftUI menus can dismiss first.
+    private static let logger = Logger(subsystem: "com.pathatlas.app", category: "save-panel")
+
     static func present(_ config: ReportSavePanelConfiguration) async -> URL? {
-        await Task.yield()
-        try? await Task.sleep(for: .milliseconds(120))
         return await withCheckedContinuation { continuation in
             let panel = NSSavePanel()
             panel.title = config.title
@@ -36,14 +36,17 @@ private enum LiveReportSavePanelPresenter {
             }
 
             if let window = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible }) {
+                logger.info("Save panel as sheet on window \(window.title, privacy: .public)")
                 panel.beginSheetModal(for: window) { response in
                     if response == .OK, let url = panel.url {
                         resume(url)
                     } else {
+                        logger.info("Save panel dismissed (response \(response.rawValue))")
                         resume(nil)
                     }
                 }
             } else {
+                logger.warning("No key window — presenting detached save panel")
                 panel.begin { response in
                     if response == .OK, let url = panel.url {
                         resume(url)

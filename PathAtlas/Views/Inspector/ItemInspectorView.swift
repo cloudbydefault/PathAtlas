@@ -42,9 +42,6 @@ struct ItemInspectorView: View {
                                 }
                                 .pickerStyle(.segmented)
                             }
-                            if node.kind != .file {
-                                FolderIntelligenceInspectorSection(node: node)
-                            }
                             switch pane {
                             case .details:
                                 nodeDetails(node)

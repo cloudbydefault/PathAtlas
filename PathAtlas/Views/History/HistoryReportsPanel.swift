@@ -11,7 +11,6 @@ struct HistoryReportsPanel: View {
     private let reportCards: [(ReportCategory, String, String)] = [
         (.folderOverview, "Folder Overview", "Summarize indexed counts, types and largest items."),
         (.detailedInventory, "Detailed Inventory", "Every indexed path — CSV/JSON export all rows."),
-        (.intelligence, "Intelligence", "Structural analysis and optional Deep Scan excerpts."),
         (.comparison, "Comparison", "Differences between two indexed folder snapshots."),
         (.timeline, "Timeline", "Structure changes from historical index snapshots only.")
     ]

@@ -26,7 +26,7 @@ Approved V1 Home screenshot (fictional demo workspace only — no personal paths
 
 ## Requirements & local development
 
-macOS 15+, Xcode 16+, Swift 6, xcodegen. Apple on-device AI features are optional and hardware/system dependent.
+macOS 15+, Xcode 16+, Swift 6, xcodegen. **Intelligence / on-device AI folder analysis has been removed** from the Explorer product surface (next beta); indexing, export, backup, and reports remain.
 
 ~~~bash
 cd PathAtlas

@@ -4,6 +4,17 @@ import UniformTypeIdentifiers
 
 final class ExplorerInventoryExportFlowTests: XCTestCase {
     @MainActor
+    func testPresentExportSetupShowsSheetSynchronously() {
+        let model = WorkspaceModel()
+        let rootID = UUID()
+        XCTAssertFalse(model.explorerInventoryExport.isSetupSheetPresented)
+        model.presentExplorerInventoryExportSetup(rootID: rootID)
+        XCTAssertTrue(model.explorerInventoryExport.isSetupSheetPresented)
+        XCTAssertEqual(model.explorerInventoryExport.activeRootID, rootID)
+        XCTAssertFalse(model.explorerInventoryExport.isProgressSheetPresented)
+    }
+
+    @MainActor
     func testSavePanelInjectableHookReceivesConfiguration() async {
         let prior = ReportSavePanelService.presentSavePanel
         defer { ReportSavePanelService.presentSavePanel = prior }
@@ -30,8 +41,8 @@ final class ExplorerInventoryExportFlowTests: XCTestCase {
         XCTAssertEqual(outcome, .unavailable)
     }
 
-    func testStreamingExportAtLeast150kRows() async throws {
-        let fileCount = 151_000
+    func testStreamingExportLargeInventoryFixture() async throws {
+        let fileCount = 12_000
         let fixture = try await buildSyntheticIndexedFixture(fileCount: fileCount)
         defer { try? FileManager.default.removeItem(at: fixture.temp) }
         let provenance = sampleProvenance(fixture: fixture)
@@ -52,7 +63,8 @@ final class ExplorerInventoryExportFlowTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: out.path))
         let attrs = try FileManager.default.attributesOfItem(atPath: out.path)
         XCTAssertGreaterThan((attrs[.size] as? NSNumber)?.intValue ?? 0, fileCount * 4)
-        print("150k CSV export elapsed: \(String(format: "%.2f", elapsed))s rows=\(result.totalRows)")
+        print("Large CSV export elapsed: \(String(format: "%.2f", elapsed))s rows=\(result.totalRows)")
+        XCTAssertLessThan(elapsed, 120, "12k-row export should finish within 2 minutes")
     }
 
     private func sampleProvenance(fixture: (

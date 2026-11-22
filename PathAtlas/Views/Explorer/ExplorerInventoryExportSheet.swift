@@ -95,12 +95,12 @@ struct ExplorerInventoryExportSheet: View {
                 .keyboardShortcut(.defaultAction)
                 Spacer()
                 Button("Done") {
-                    state.dismiss()
+                    state.dismissAll()
                 }
             case .failed, .cancelled:
                 Spacer()
                 Button("Close") {
-                    state.dismiss()
+                    state.dismissAll()
                 }
                 .keyboardShortcut(.defaultAction)
             default:
