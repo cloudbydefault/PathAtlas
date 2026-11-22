@@ -1,92 +1,52 @@
-# PathAtlas — Explore. Understand. Compare.
+# PathAtlas — Back up. Explore. Reclaim space.
 
-**Understand what's inside any folder.**
+PathAtlas is a native macOS SwiftUI utility for **archive-preserving incremental backup**, folder exploration and storage cleanup. It does not upload your data to the cloud for its core workflows.
 
-Native macOS application (Swift/SwiftUI) for local metadata indexing, Explorer navigation, structural intelligence, comparison, timeline snapshots, and reports. **Proprietary source** — this private repository contains the complete application; it is not open source.
+> **Release status:** The latest downloadable beta is [v0.8.0-beta.1](https://github.com/cloudbydefault/PathAtlas/releases/tag/v0.8.0-beta.1). The redesigned V1 application is under development on the [feature branch](https://github.com/cloudbydefault/PathAtlas/tree/feature/backup-studio-v0.9); **no V1 binary has been published yet**. This repository is private and proprietary.
 
-| | |
-|---|---|
-| **Current beta binary** | [v0.8.0-beta.1 prerelease](https://github.com/cloudbydefault/PathAtlas/releases/tag/v0.8.0-beta.1) (authorized testers with repo access) |
-| **Beta docs** | [Install](docs/beta/INSTALL.md) · [Privacy](docs/beta/PRIVACY.md) · [Limitations](docs/beta/KNOWN_LIMITATIONS.md) · [Binary license](docs/beta/BINARY_LICENSE.md) |
-| **Engineering** | [Release builds](docs/RELEASE.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md) |
-
-Marketing screenshots (fictional demo data): see [`screenshots/README.md`](screenshots/README.md) and [`beta-demo/`](beta-demo/).
-
-## Product overview
-
-PathAtlas helps you make sense of unfamiliar directory trees **on your Mac** without uploading folder contents to the cloud.
+## What V1 does
 
 | Area | Capability |
-|------|------------|
-| **Workspace** | Drag-and-drop multiple folders or files; security-scoped bookmarks |
-| **Overview** | Dashboard of roots, storage totals, scan status |
-| **Explorer** | Tree/table navigation with inspector |
-| **File Types** | Extension and storage analytics |
-| **Intelligence** | Offline structural analysis; optional Deep Content Scan (explicit) |
-| **Apple on-device AI** | Optional Explain / Ask when a compatible system model is available |
-| **Compare** | Metadata diffs across indexed scopes |
-| **Timeline** | Metadata-only snapshots and snapshot comparison |
-| **Reports** | HTML, PDF, Markdown, CSV, JSON exports |
+|---|---|
+| **Home** | Mac capacity, saved archive profiles, shortcuts to standard folders. |
+| **Backup & Sync** | Preview, copy once, archive-preserving incremental versions, SHA-256 verification and restore. Destination capacity is not hardcoded. |
+| **Explorer** | Index folders, browse paths, understand unfamiliar projects, export complete CSV/JSON inventories and copy summaries. |
+| **Storage** | Review indexed large items and applications; inspect them and use confirmed Trash cleanup where supported. |
+| **History** | Browse backup versions, restore selected files, compare folders, review metadata-only timeline snapshots and generate reports. |
 
-**Requirements (app):** macOS 15+; Apple Intelligence features need supported hardware/software and are opt-in.
+Archive Update is **not a mirror**: removing a file from the Mac does not automatically delete its archived history. Structure Timeline stores metadata only and cannot restore file contents. No scan, copy, restore, or deletion runs automatically just because you open the app.
 
-## Development
+Standard Mac folders (Desktop, Documents, Downloads, Pictures, Movies and Music) are discovered, but must be explicitly analyzed or selected for backup.
 
-### Requirements
+## Screenshots
 
-- macOS 15+
-- Xcode 16+ (Swift 6)
-- `xcodegen` on `PATH`
+New screenshots of the **actual V1 macOS application** are being prepared with synthetic demo content; no user Downloads or private paths will be published. The Home/main-window screenshot will be the primary README image once reviewed. See [screenshot and release checklist](docs/V1_SCREENSHOT_RELEASE_CHECKLIST.md).
 
-### Build
+## Requirements & local development
 
-```bash
-xcodegen generate   # if PathAtlas.xcodeproj is missing
-xcodebuild -scheme PathAtlas -project PathAtlas.xcodeproj \
-  -destination 'platform=macOS' \
-  -derivedDataPath build/DerivedData \
-  build
-```
+macOS 15+, Xcode 16+, Swift 6, xcodegen. Apple on-device AI features are optional and hardware/system dependent.
 
-### Test
-
-```bash
-./scripts/run-latest.sh
-```
-
-Or:
-
-```bash
-xcodebuild test -scheme PathAtlas -project PathAtlas.xcodeproj \
-  -destination 'platform=macOS' \
-  -derivedDataPath build/DerivedData \
-  CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY=- \
-  -only-testing:PathAtlasTests
-```
-
-### Run (Debug)
-
-```bash
+~~~bash
+cd PathAtlas
 ./scripts/run-app.sh
-```
+~~~
 
-Confirm the running build via **PathAtlas → About PathAtlas**.
+Run isolated unit tests without a development certificate:
 
-### Standalone Release (local)
+~~~bash
+xcodegen generate
+xcodebuild -scheme PathAtlas -project PathAtlas.xcodeproj \
+  -destination 'platform=macOS' -derivedDataPath build/DerivedData \
+  CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY=- \
+  -only-testing:PathAtlasTests test
+~~~
 
-```bash
-./scripts/build-release.sh
-./scripts/install-release.sh
-./scripts/package-beta-dmg.sh   # beta filename; see docs/RELEASE.md
-```
+Before publishing V1: [real-drive backup/restore UAT](docs/V1_EXTERNAL_ARCHIVE_UAT.md). Unit tests do not prove external-volume reliability.
 
-Beta DMG builds are **Apple Development signed**, **not notarized** — see [docs/beta/INSTALL.md](docs/beta/INSTALL.md).
+## Links
 
-## Feedback
+- [Current v0.8 beta download](https://github.com/cloudbydefault/PathAtlas/releases/tag/v0.8.0-beta.1) · [Installation](docs/beta/INSTALL.md)
+- [Product vision](docs/PRODUCT_VISION_V1.md) · [Backup Studio](docs/BACKUP_STUDIO.md) · [Release engineering](docs/RELEASE.md)
+- [V1 UAT](docs/V1_EXTERNAL_ARCHIVE_UAT.md) · [Screenshots & release checklist](docs/V1_SCREENSHOT_RELEASE_CHECKLIST.md) · [Tracking issue](https://github.com/cloudbydefault/PathAtlas/issues/1)
 
-Use [GitHub Issues](https://github.com/cloudbydefault/PathAtlas/issues) (bug/feature templates). Do not attach real private folders—use fictional examples.
-
-## Licensing
-
-- **Source code** in this repository: proprietary; all rights reserved. No OSS license is granted unless explicitly agreed in writing.
-- **Beta binaries** from Releases: [docs/beta/BINARY_LICENSE.md](docs/beta/BINARY_LICENSE.md).
+**Privacy & licensing:** exported file inventories can contain sensitive names. Review before sharing. Source code is proprietary, all rights reserved; see [binary license](docs/beta/BINARY_LICENSE.md).
