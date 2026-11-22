@@ -33,7 +33,7 @@ final class ExplorerSectionSmokeTests: XCTestCase {
         let hosting = NSHostingView(rootView: view.frame(width: 900, height: 600))
         hosting.layoutSubtreeIfNeeded()
 
-        model.selectedSection = .overview
+        model.selectedSection = .dashboard
         hosting.layoutSubtreeIfNeeded()
 
         model.selectedSection = .explorer

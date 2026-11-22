@@ -32,13 +32,15 @@ struct MainWindowView: View {
                     .toolbar { mainToolbar }
             }
             .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-            .inspector(isPresented: $workspaceModel.inspectorPresented) {
-                ItemInspectorView()
-                    .inspectorColumnWidth(
-                        min: WindowLayoutPolicy.inspectorMinWidth,
-                        ideal: WindowLayoutPolicy.inspectorIdealWidth,
-                        max: WindowLayoutPolicy.inspectorMaxWidth
-                    )
+            .inspector(isPresented: inspectorBinding) {
+                if workspaceModel.inspectorContentAllowed {
+                    ItemInspectorView()
+                        .inspectorColumnWidth(
+                            min: WindowLayoutPolicy.inspectorMinWidth,
+                            ideal: WindowLayoutPolicy.inspectorIdealWidth,
+                            max: WindowLayoutPolicy.inspectorMaxWidth
+                        )
+                }
             }
         }
         .navigationSplitViewStyle(.balanced)
@@ -47,31 +49,42 @@ struct MainWindowView: View {
             AboutPathAtlasView()
         }
         .onChange(of: workspaceModel.selectedSection) { _, _ in
+            workspaceModel.applyInspectorPolicy()
             #if DEBUG
             WindowLayoutDiagnostics.logFrame(NSApp.keyWindow, tag: "section-\(workspaceModel.selectedSection.title)")
             #endif
         }
+        .onAppear {
+            workspaceModel.applyInspectorPolicy()
+        }
+    }
+
+    private var inspectorBinding: Binding<Bool> {
+        Binding(
+            get: {
+                workspaceModel.inspectorContentAllowed && workspaceModel.inspectorPresented
+            },
+            set: { workspaceModel.setInspectorPresented($0) }
+        )
     }
 
     @ViewBuilder
     private var sectionContent: some View {
         switch workspaceModel.selectedSection {
-        case .overview:
-            OverviewView()
+        case .dashboard:
+            DashboardHomeView()
+        case .backupSync:
+            BackupSyncView(studio: workspaceModel.backupStudio)
         case .explorer:
             ExplorerView()
+        case .storage:
+            StorageManagerView()
+        case .historyReports:
+            HistoryReportsHubView()
         case .fileTypes:
             FileTypesView()
         case .intelligence:
             IntelligenceView()
-        case .compare:
-            CompareView()
-        case .timeline:
-            TimelineView()
-        case .reports:
-            ReportsView()
-        default:
-            UnavailableSectionView(section: workspaceModel.selectedSection)
         }
     }
 
@@ -86,12 +99,18 @@ struct MainWindowView: View {
             }
             .help("Add folders or files")
 
-            Button {
-                workspaceModel.inspectorPresented.toggle()
-            } label: {
-                Label("Inspector", systemImage: "sidebar.trailing")
+            if workspaceModel.selectedSection == .explorer {
+                Button {
+                    workspaceModel.setInspectorPresented(!workspaceModel.inspectorPresented)
+                } label: {
+                    Label(
+                        "Inspector",
+                        systemImage: workspaceModel.inspectorPresented ? "sidebar.trailing" : "sidebar.right"
+                    )
+                }
+                .help("Show or hide the Explorer inspector")
+                .disabled(workspaceModel.selectedIndexedNode == nil)
             }
-            .help("Toggle inspector")
         }
     }
 }

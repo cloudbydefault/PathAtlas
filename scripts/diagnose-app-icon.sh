@@ -55,6 +55,19 @@ mdfind "kMDItemCFBundleIdentifier == '${BID}'" 2>/dev/null | while read -r p; do
 done
 echo ""
 
+echo "==> NSImage from bundled AppIcon.icns"
+swift -e '
+import AppKit
+let app = "'"$APP"'"
+let bundle = Bundle(path: app)!
+if let icns = bundle.url(forResource: "AppIcon", withExtension: "icns"),
+   let img = NSImage(contentsOf: icns) {
+  let mw = img.representations.map { Int($0.pixelsWide) }.max() ?? 0
+  print("  From .icns: reps", img.representations.count, "maxWidth", mw)
+} else { print("  PROBLEM: could not load AppIcon.icns from bundle") }
+' 2>/dev/null || true
+
+echo ""
 echo "==> NSWorkspace.icon(forFile:) [requires GUI login session]"
 swift -e '
 import AppKit
@@ -68,9 +81,14 @@ print("  Max representation width:", maxW, "px")
 if maxW < 512 {
   print("  PROBLEM: Workspace icon lacks large representations (often looks blank in Finder/Dock).")
 } else {
-  print("  OK: Large representations available.")
+  print("  OK: Large representations available (still confirm visually in Finder).")
 }
 ' 2>/dev/null || echo "  (skipped — run this script in Terminal.app, not a headless session)"
+
+echo ""
+echo "==> Runtime Dock icon (while app is running)"
+echo "  PathAtlas sets NSApplication.applicationIconImage from bundled AppIcon.icns via AppIconRegistration."
+echo "  If Dock is blank but Finder is correct, quit the app and relaunch after a successful build."
 rm -rf "$TMP"
 
 echo ""

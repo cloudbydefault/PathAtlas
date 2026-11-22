@@ -3,18 +3,12 @@ import SwiftUI
 struct ExplorerView: View {
     @Environment(WorkspaceModel.self) private var workspaceModel
     @State private var breadcrumbChain: [IndexedNodeRow] = []
+    @State private var folderSummary: ExplorerFolderSummary?
+    @State private var showUnderstandSheet = false
 
     var body: some View {
         if workspaceModel.roots.isEmpty {
-            PAEmptyStateView(
-                symbolName: "folder",
-                title: "No Roots to Explore",
-                message: "Add folders or files from Overview to browse their indexed structure here.",
-                actionTitle: "Go to Overview"
-            ) {
-                workspaceModel.selectedSection = .overview
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            ExplorerLandingView()
         } else if let rootID = workspaceModel.explorerRootID,
                   let root = workspaceModel.roots.first(where: { $0.id == rootID }) {
             if workspaceModel.indexReadyRootIDs.contains(rootID) {
@@ -29,8 +23,8 @@ struct ExplorerView: View {
         } else {
             PAEmptyStateView(
                 symbolName: "folder.badge.questionmark",
-                title: "Index Unavailable",
-                message: "Select a root with a completed scan to explore its contents."
+                title: "This folder needs to be scanned",
+                message: "Select a workspace folder that has finished analyzing, or start a new scan."
             )
         }
     }
@@ -38,7 +32,7 @@ struct ExplorerView: View {
     private func scanningState(for root: WorkspaceRootState) -> some View {
         VStack(spacing: PathAtlasDesign.Spacing.md) {
             ProgressView()
-            Text("Building file index…")
+            Text("Analyzing folder…")
                 .foregroundStyle(.secondary)
             Text(root.record.displayName)
                 .font(PathAtlasDesign.Typography.caption)
@@ -98,6 +92,34 @@ struct ExplorerView: View {
         VStack(spacing: 0) {
             explorerToolbar(activeRootID: activeRootID)
 
+            if workspaceModel.storage.pendingReturnFromExplorer {
+                HStack {
+                    Button {
+                        workspaceModel.returnFromExplorerToStorage()
+                    } label: {
+                        Label("Back to Storage", systemImage: "chart.pie")
+                    }
+                    .buttonStyle(.bordered)
+                    Spacer()
+                }
+                .padding(.horizontal, PathAtlasDesign.Spacing.md)
+                .padding(.vertical, PathAtlasDesign.Spacing.xs)
+                .background(PathAtlasDesign.Colors.toolbarFill.opacity(0.6))
+            }
+
+            ExplorerActionBar(
+                rootID: activeRootID,
+                showUnderstandSheet: $showUnderstandSheet
+            )
+
+            if let folderSummary, folderSummary.rootID == activeRootID {
+                ExplorerFolderSummaryView(summary: folderSummary)
+            }
+
+            if workspaceModel.roots.count > 1 {
+                recentRootsStrip(current: activeRootID)
+            }
+
             if !breadcrumbChain.isEmpty {
                 ExplorerBreadcrumbsView(chain: breadcrumbChain) { node in
                     Task { await workspaceModel.navigateToNode(id: node.id, rootID: node.rootID) }
@@ -110,6 +132,8 @@ struct ExplorerView: View {
 
             if workspaceModel.explorer.isSearching {
                 searchResultsList
+            } else if workspaceModel.explorer.showLargestFiles {
+                LargestFilesExplorerView(rootID: activeRootID)
             } else if let filter = workspaceModel.explorer.extensionFilter {
                 ExtensionFilteredExplorerView(extensionKey: filter)
             } else {
@@ -118,12 +142,54 @@ struct ExplorerView: View {
         }
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
         .background(PAContentBackground())
+        .sheet(isPresented: $showUnderstandSheet) {
+            if let rootID = workspaceModel.explorerRootID {
+                ExplorerUnderstandSheet(rootID: rootID)
+            }
+        }
+        .task(id: summaryRefreshKey) {
+            folderSummary = await workspaceModel.loadExplorerFolderSummary(rootID: activeRootID)
+        }
         .onChange(of: workspaceModel.selectedIndexedNode?.id) { _, _ in
             refreshBreadcrumbs()
         }
         .onAppear {
             refreshBreadcrumbs()
         }
+    }
+
+    private var summaryRefreshKey: String {
+        let rootID = workspaceModel.explorerRootID?.uuidString ?? ""
+        let ready = workspaceModel.indexReadyRootIDs.contains(workspaceModel.explorerRootID ?? UUID())
+        return "\(rootID)-\(ready)"
+    }
+
+    @ViewBuilder
+    private func recentRootsStrip(current: UUID) -> some View {
+        let ready = workspaceModel.roots.filter { workspaceModel.indexReadyRootIDs.contains($0.id) }
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: PathAtlasDesign.Spacing.xs) {
+                ForEach(ready) { root in
+                    Button(root.record.displayName) {
+                        workspaceModel.selectRoot(root.id)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .tint(root.id == current ? PathAtlasDesign.accent : .secondary)
+                }
+                Button {
+                    let urls = FolderPickerService.pickFilesAndFolders()
+                    workspaceModel.addURLsFromOpenPanel(urls)
+                } label: {
+                    Label("Add folder", systemImage: "plus")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            .padding(.horizontal, PathAtlasDesign.Spacing.md)
+            .padding(.vertical, PathAtlasDesign.Spacing.xs)
+        }
+        .background(PathAtlasDesign.Colors.toolbarFill.opacity(0.5))
     }
 
     @ViewBuilder
@@ -216,6 +282,37 @@ struct ExplorerView: View {
     }
 }
 
+private struct LargestFilesExplorerView: View {
+    @Environment(WorkspaceModel.self) private var workspaceModel
+    let rootID: UUID
+    @State private var files: [IndexedNodeRow] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: PathAtlasDesign.Spacing.sm) {
+            Text("Largest files")
+                .font(PathAtlasDesign.Typography.headline)
+                .padding(.horizontal, PathAtlasDesign.Spacing.md)
+                .padding(.top, PathAtlasDesign.Spacing.sm)
+
+            List(files) { node in
+                ExplorerNodeRow(node: node, emphasizeRelativePath: true)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        Task { await workspaceModel.navigateToNode(id: node.id, rootID: node.rootID) }
+                    }
+            }
+        }
+        .overlay {
+            if files.isEmpty {
+                ProgressView("Loading largest files…")
+            }
+        }
+        .task(id: rootID) {
+            files = await workspaceModel.largestFilesForRoot(rootID)
+        }
+    }
+}
+
 private struct ExtensionFilteredExplorerView: View {
     @Environment(WorkspaceModel.self) private var workspaceModel
     let extensionKey: String
@@ -273,6 +370,7 @@ private struct ExtensionFilteredExplorerView: View {
 
 struct ExplorerNodeRow: View {
     let node: IndexedNodeRow
+    var emphasizeRelativePath: Bool = false
 
     var body: some View {
         HStack {
@@ -281,7 +379,7 @@ struct ExplorerNodeRow: View {
                 .frame(width: 18)
             VStack(alignment: .leading, spacing: 2) {
                 Text(node.name)
-                Text(node.absolutePath)
+                Text(emphasizeRelativePath ? node.relativePath : node.absolutePath)
                     .font(PathAtlasDesign.Typography.mono)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

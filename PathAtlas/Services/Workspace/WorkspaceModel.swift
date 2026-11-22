@@ -7,10 +7,19 @@ import os
 final class WorkspaceModel {
     private(set) var roots: [WorkspaceRootState] = []
     var selectedRootID: UUID?
-    var selectedSection: AppSection = .overview
-    var inspectorPresented: Bool = true
+    var selectedSection: AppSection = .dashboard
+    var archivePreferences: WorkspaceArchivePreferences = .empty
+    var backupProfiles: [BackupProfile] = []
+    var selectedBackupProfileID: UUID?
+    var inspectorPresented: Bool = false
+    var explorerInspectorPreferred: Bool = true
+    var sidebarIndexedFoldersExpanded: Bool = false
+    private(set) var standardUserFolders: [StandardUserFolder] = []
     private(set) var workspaceStats: WorkspaceAggregateStats = WorkspaceAggregateStats()
     var explorer = ExplorerNavigationState()
+    var storage = StorageNavigationState()
+    var history = HistoryNavigationState()
+    private(set) var storageDashboard: StorageDashboardSnapshot = .empty
     private(set) var selectedIndexedNode: IndexedNodeRow?
     private(set) var indexReadyRootIDs: Set<UUID> = []
     private(set) var folderIntelligencePhase: FolderIntelligencePhase = .idle
@@ -40,6 +49,7 @@ final class WorkspaceModel {
     private(set) var timelineSnapshotPhase: TimelineSnapshotPhase = .idle
     private(set) var reportExportPhase: ReportExportPhase = .idle
     private(set) var reportPreview: ReportPreviewModel?
+    var backupStudio = BackupStudioModel()
 
     private let persistence = WorkspacePersistence()
     private let bookmarks = SecurityScopedBookmarkService()
@@ -65,6 +75,7 @@ final class WorkspaceModel {
     private var rootNodeIDs: [UUID: Int64] = [:]
 
     init() {
+        refreshStandardUserFolders()
         Task { await loadPersistedWorkspace() }
     }
 
@@ -77,7 +88,135 @@ final class WorkspaceModel {
         explorer.focusedRootID ?? selectedRootID ?? roots.first?.id
     }
 
+    var inspectorContentAllowed: Bool {
+        switch selectedSection {
+        case .explorer, .fileTypes, .intelligence: true
+        default: false
+        }
+    }
+
     // MARK: - User actions
+
+    func refreshStandardUserFolders() {
+        standardUserFolders = StandardUserFolderDiscovery.discover()
+    }
+
+    func applyInspectorPolicy() {
+        switch selectedSection {
+        case .dashboard, .backupSync, .storage, .historyReports:
+            inspectorPresented = false
+        case .explorer:
+            inspectorPresented = explorerInspectorPreferred && selectedIndexedNode != nil
+        case .fileTypes, .intelligence:
+            inspectorPresented = selectedIndexedNode != nil
+        }
+    }
+
+    func setInspectorPresented(_ presented: Bool) {
+        inspectorPresented = presented
+        if selectedSection == .explorer {
+            explorerInspectorPreferred = presented
+            persist()
+        }
+    }
+
+    func standardFolderIndexStatus(_ folder: StandardUserFolder) -> StandardFolderIndexStatus {
+        guard folder.isUsable else {
+            return .unavailable(folder.availability == .notReadable ? "Permission needed" : "Unavailable")
+        }
+        return indexStatusForPath(folder.standardizedPath)
+    }
+
+    func indexStatusForPath(_ path: String) -> StandardFolderIndexStatus {
+        let normalized = PathUtilities.normalizedPath(path)
+        guard let rootID = rootMatchingNormalizedPath(normalized),
+              let root = roots.first(where: { $0.id == rootID }) else {
+            return .notIndexed
+        }
+        if root.scanPhase.isActive { return .scanning }
+        guard indexReadyRootIDs.contains(rootID), root.scanPhase == .completed else {
+            if let message = root.lastErrorMessage { return .unavailable(message) }
+            return .notIndexed
+        }
+        return .ready(scannedAt: root.inventory.scannedAt ?? Date())
+    }
+
+    func openStandardFolder(_ folder: StandardUserFolder) {
+        guard let url = folder.url else { return }
+        openURLInExplorer(url)
+    }
+
+    func openURLInExplorer(_ url: URL) {
+        addURL(url, startScanImmediately: false)
+        if let id = rootMatchingNormalizedPath(PathUtilities.standardizedPath(for: url)) {
+            selectRoot(id)
+        }
+        selectedSection = .explorer
+        applyInspectorPolicy()
+    }
+
+    func analyzeURL(_ url: URL) {
+        let path = PathUtilities.standardizedPath(for: url)
+        if let existing = rootMatchingNormalizedPath(path) {
+            if indexReadyRootIDs.contains(existing) { return }
+            rescanRoot(existing)
+            selectedSection = .explorer
+            selectRoot(existing)
+        } else {
+            addURL(url, startScanImmediately: true)
+            selectedSection = .explorer
+        }
+        applyInspectorPolicy()
+    }
+
+    func analyzeStandardFolders(_ folders: [StandardUserFolder]) {
+        for folder in folders where folder.isUsable {
+            if let url = folder.url {
+                analyzeURL(url)
+            }
+        }
+    }
+
+    func openStandardFolderAsBackupSource(_ folder: StandardUserFolder) {
+        guard let url = folder.url else { return }
+        registerBackupSource(url: url)
+        selectedSection = .backupSync
+        backupStudio.mode = .incremental
+        backupStudio.workflowStep = .source
+        applyInspectorPolicy()
+    }
+
+    func resetBackupStudioForFreshSetup(clearProfileSelection: Bool = false) {
+        if clearProfileSelection {
+            selectedBackupProfileID = nil
+        }
+        backupStudio.mode = .incremental
+        backupStudio.workflowStep = .source
+        backupStudio.sourcePath = ""
+        backupStudio.sourceBookmarkData = nil
+        backupStudio.destinationPath = archivePreferences.destinationPath ?? ""
+        backupStudio.plan = .empty
+        backupStudio.phase = .idle
+        backupStudio.previewFreshness = nil
+        backupStudio.invalidatePreviewFreshness()
+        backupStudio.selectedRestoreSourceKey = nil
+        backupStudio.selectedRestoreVersion = nil
+        persist()
+    }
+
+    func rootMatchingNormalizedPath(_ path: String) -> UUID? {
+        let target = PathUtilities.normalizedPath(path)
+        for root in roots {
+            if let resolved = root.resolvedPath, PathUtilities.normalizedPath(resolved) == target {
+                return root.id
+            }
+            if let url = try? bookmarks.resolveBookmark(root.record.bookmarkData),
+               PathUtilities.normalizedPath(url.path) == target {
+                return root.id
+            }
+        }
+        return nil
+    }
 
     func addURLsFromOpenPanel(_ urls: [URL]) {
         for url in urls {
@@ -85,7 +224,17 @@ final class WorkspaceModel {
         }
     }
 
-    func addURL(_ url: URL) {
+    func addURL(_ url: URL, startScanImmediately: Bool = true) {
+        let standardized = PathUtilities.standardizedPath(for: url)
+        if let existing = rootMatchingNormalizedPath(standardized) {
+            selectRoot(existing)
+            if startScanImmediately, !indexReadyRootIDs.contains(existing),
+               let root = roots.first(where: { $0.id == existing }),
+               !root.scanPhase.isActive {
+                rescanRoot(existing)
+            }
+            return
+        }
         do {
             let bookmarkData = try bookmarks.createBookmark(for: url)
             let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
@@ -95,7 +244,7 @@ final class WorkspaceModel {
                 bookmarkData: bookmarkData,
                 isFileRoot: !isDirectory
             )
-            appendRoot(record)
+            appendRoot(record, startScanImmediately: startScanImmediately)
         } catch {
             logger.error("Failed to add URL: \(error.localizedDescription, privacy: .public)")
         }
@@ -127,6 +276,17 @@ final class WorkspaceModel {
     func selectRoot(_ id: UUID?) {
         selectedRootID = id
         explorer.focusedRootID = id
+    }
+
+    func openRootInExplorer(_ id: UUID) {
+        selectRoot(id)
+        selectedSection = .explorer
+        applyInspectorPolicy()
+    }
+
+    func setSidebarIndexedFoldersExpanded(_ expanded: Bool) {
+        sidebarIndexedFoldersExpanded = expanded
+        persist()
     }
 
     func rescanSelectedRoot() {
@@ -163,6 +323,76 @@ final class WorkspaceModel {
         }
     }
 
+    var isBackupJobActive: Bool {
+        if case .running = backupStudio.phase { return true }
+        return false
+    }
+
+    func refreshStorageDashboard() async {
+        await refreshWorkspaceAggregates()
+        do {
+            storageDashboard = try await StorageDashboardBuilder.build(
+                roots: roots,
+                readyIDs: indexReadyRootIDs,
+                workspaceStats: workspaceStats,
+                indexStore: indexStore
+            )
+        } catch {
+            logger.error("Storage dashboard failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    func storageCleanupContext() -> StorageCleanupContext {
+        var destinations = backupProfiles.map(\.destinationPath)
+        if let path = archivePreferences.destinationPath, !path.isEmpty {
+            destinations.append(path)
+        }
+        return StorageCleanupService.buildContext(
+            backupDestinations: destinations,
+            backupJobActive: isBackupJobActive
+        )
+    }
+
+    func openStorageItemInExplorer(_ item: StorageIndexedItem) async {
+        storage.returnPanel = storage.panel
+        storage.pendingReturnFromExplorer = true
+        await navigateToNode(id: item.nodeID, rootID: item.rootID)
+        selectedSection = .explorer
+    }
+
+    func openStorageFolderInExplorer(_ folder: LargestFolderRow) async {
+        storage.returnPanel = storage.panel
+        storage.pendingReturnFromExplorer = true
+        await navigateToIndexedFolder(folder)
+        selectedSection = .explorer
+    }
+
+    func returnFromExplorerToStorage() {
+        guard storage.pendingReturnFromExplorer else { return }
+        selectedSection = .storage
+        if let panel = storage.returnPanel {
+            storage.panel = panel
+        }
+        storage.pendingReturnFromExplorer = false
+        storage.returnPanel = nil
+    }
+
+    func storageBackupEvidence(for item: StorageIndexedItem) -> StorageBackupEvidence? {
+        StorageBackupEvidenceService.lookup(absolutePath: item.absolutePath, profiles: backupProfiles)
+    }
+
+    func performStorageCleanup(items: [StorageIndexedItem]) async -> StorageCleanupBatchResult {
+        let result = StorageCleanupService.moveToTrash(items: items, context: storageCleanupContext())
+        if case .completed = result {
+            storage.selectedItemIDs.removeAll()
+            await refreshStorageDashboard()
+            for rootID in Set(items.map(\.rootID)) {
+                rescanRoot(rootID)
+            }
+        }
+        return result
+    }
+
     // MARK: - Explorer
 
     func setExplorerSort(_ order: ExplorerSortOrder) {
@@ -171,7 +401,12 @@ final class WorkspaceModel {
 
     func updateExplorerSearch(_ query: String) {
         explorer.searchQuery = query
-        explorer.isSearching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let active = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        explorer.isSearching = active
+        if active {
+            explorer.extensionFilter = nil
+            explorer.showLargestFiles = false
+        }
         guard explorer.isSearching, let rootID = explorerRootID else {
             explorer.searchResults = []
             return
@@ -216,6 +451,7 @@ final class WorkspaceModel {
         }
         persistExplorerSelection()
         refreshFolderIntelligenceAnalysis()
+        applyInspectorPolicy()
     }
 
     func recordExplorerNavigation(to node: IndexedNodeRow, pushHistory: Bool) {
@@ -243,6 +479,7 @@ final class WorkspaceModel {
             explorer.isSearching = false
             explorer.searchQuery = ""
             explorer.extensionFilter = nil
+            explorer.showLargestFiles = false
 
             let chain = try await db.ancestorChain(of: id)
             let expandIDs = IndexNavigationPlanner.expansionAncestorIDs(in: chain, targetID: id)
@@ -959,6 +1196,16 @@ final class WorkspaceModel {
         }
     }
 
+    func indexedRootNode(for rootID: UUID) async -> IndexedNodeRow? {
+        guard let nodeID = await rootIndexNodeID(for: rootID) else { return nil }
+        do {
+            let db = try await indexStore.database(for: rootID)
+            return try await db.node(id: nodeID)
+        } catch {
+            return nil
+        }
+    }
+
     func rootIndexNodeID(for rootID: UUID) async -> Int64? {
         if let cached = rootNodeIDs[rootID] { return cached }
         do {
@@ -1009,6 +1256,97 @@ final class WorkspaceModel {
         }
     }
 
+    func loadExplorerFolderSummary(rootID: UUID) async -> ExplorerFolderSummary? {
+        guard let root = roots.first(where: { $0.id == rootID }),
+              indexReadyRootIDs.contains(rootID) else { return nil }
+        do {
+            let db = try await indexStore.database(for: rootID)
+            return try await ExplorerSummaryService.load(root: root, database: db)
+        } catch {
+            logger.error("Explorer summary failed: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
+    func largestFilesForRoot(_ rootID: UUID, limit: Int = 500) async -> [IndexedNodeRow] {
+        do {
+            let db = try await indexStore.database(for: rootID)
+            return try await db.largestFiles(limit: limit)
+        } catch {
+            return []
+        }
+    }
+
+    func showExplorerExtensionFilter(_ ext: String, rootID: UUID) {
+        selectedSection = .explorer
+        explorer.focusedRootID = rootID
+        selectedRootID = rootID
+        explorer.extensionFilter = ext
+        explorer.extensionFilterScope = .root(rootID)
+        explorer.showLargestFiles = false
+        explorer.isSearching = false
+        explorer.searchQuery = ""
+    }
+
+    func showExplorerLargestFiles(rootID: UUID) {
+        selectedSection = .explorer
+        explorer.focusedRootID = rootID
+        selectedRootID = rootID
+        explorer.showLargestFiles = true
+        explorer.extensionFilter = nil
+        explorer.isSearching = false
+        explorer.searchQuery = ""
+    }
+
+    func clearExplorerListFilters() {
+        explorer.showLargestFiles = false
+        explorer.extensionFilter = nil
+    }
+
+    func copyExplorerSummaryToClipboard(rootID: UUID) async {
+        guard let summary = await loadExplorerFolderSummary(rootID: rootID) else { return }
+        do {
+            let db = try await indexStore.database(for: rootID)
+            let samples = try await db.relativePathSamples()
+            let purpose: String?
+            if let target = folderIntelligenceAnalysisTarget, target.rootID == rootID {
+                purpose = folderIntelligenceReport?.inferredPurpose
+            } else {
+                purpose = nil
+            }
+            let result = ExplorerClipboardSummaryBuilder.build(
+                summary: summary,
+                pathSamples: samples,
+                intelligencePurpose: purpose,
+                includeAbsolutePaths: false
+            )
+            ClipboardService.copyText(result.text)
+        } catch {
+            logger.error("Copy summary failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Explorer → Backup & Sync: register source and require a fresh preview — never starts copying.
+    func beginBackupForExplorerRoot(_ rootID: UUID) {
+        guard let root = roots.first(where: { $0.id == rootID }),
+              let path = root.resolvedPath else { return }
+        let url = URL(fileURLWithPath: path, isDirectory: true)
+        registerBackupSource(url: url)
+        backupStudio.mode = .incremental
+        backupStudio.workflowStep = .destination
+        backupStudio.phase = .idle
+        backupStudio.invalidatePreviewFreshness()
+        selectedSection = .backupSync
+    }
+
+    func prepareExplorerInventoryExport(rootID: UUID) async {
+        selectRoot(rootID)
+        explorer.focusedRootID = rootID
+        if let node = await indexedRootNode(for: rootID) {
+            selectIndexedNode(node, pushHistory: false, revealInOutline: false)
+        }
+    }
+
     func filesForExtensionWorkspaceWide(_ ext: String) async -> [IndexedNodeRow] {
         var merged: [IndexedNodeRow] = []
         var seenPaths = Set<String>()
@@ -1047,15 +1385,163 @@ final class WorkspaceModel {
             }
             await refreshWorkspaceAggregates()
             restoreExplorerSelection(from: snapshot.explorerSelection)
+            if let prefs = snapshot.archivePreferences, let path = prefs.destinationPath, !path.isEmpty {
+                archivePreferences = prefs
+                backupStudio.destinationPath = path
+            }
+            backupProfiles = snapshot.backupProfiles ?? []
+            selectedBackupProfileID = snapshot.selectedBackupProfileID
+            if let id = selectedBackupProfileID {
+                backupStudio.applyProfile(from: backupProfiles.first { $0.id == id })
+            } else {
+                resetBackupStudioForFreshSetup()
+            }
+            if let visible = snapshot.explorerInspectorVisible {
+                explorerInspectorPreferred = visible
+            }
+            sidebarIndexedFoldersExpanded = snapshot.sidebarIndexedFoldersExpanded ?? false
+            refreshStandardUserFolders()
+            applyInspectorPolicy()
         } catch {
             logger.error("Load failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 
+    func setArchiveDestinationPath(_ path: String) {
+        let standardized = PathUtilities.standardizedPath(for: URL(fileURLWithPath: path, isDirectory: true))
+        archivePreferences.destinationPath = standardized
+        backupStudio.destinationPath = standardized
+        persist()
+        backupStudio.refreshCatalog()
+    }
+
+    func reconnectArchiveDestination() {
+        guard let url = FolderPickerService.pickDestinationFolder(title: "Choose Archive Destination") else { return }
+        registerBackupDestination(url: url, confirmed: true)
+    }
+
+    func registerBackupSource(url: URL) {
+        let path = PathUtilities.standardizedPath(for: url)
+        let bookmark = try? bookmarks.createBookmark(for: url)
+        backupStudio.sourcePath = path
+        backupStudio.sourceBookmarkData = bookmark
+        backupStudio.invalidatePreviewFreshness()
+        if backupStudio.workflowStep == .preview || backupStudio.workflowStep == .run {
+            backupStudio.workflowStep = backupStudio.destinationPath.isEmpty ? .destination : .source
+        }
+    }
+
+    func registerBackupDestination(url: URL, confirmed: Bool) {
+        let path = PathUtilities.standardizedPath(for: url)
+        let bookmark = try? bookmarks.createBookmark(for: url)
+        let uuid = VolumeIdentityReader.identity(for: url).volumeUUID
+        backupStudio.destinationPath = path
+        backupStudio.destinationBookmarkData = bookmark
+        if confirmed {
+            backupStudio.destinationVolumeUUID = uuid
+            backupStudio.destinationTrustConfirmed = true
+            backupStudio.destinationTrustMessage = nil
+        }
+        setArchiveDestinationPath(path)
+        backupStudio.evaluateDestinationTrust()
+    }
+
+    func suggestHomeFolderForBackup() {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        registerBackupSource(url: home)
+    }
+
+    func upsertCurrentBackupProfile(named name: String? = nil) {
+        guard !backupStudio.sourcePath.isEmpty, !backupStudio.destinationPath.isEmpty else { return }
+        let src = URL(fileURLWithPath: backupStudio.sourcePath, isDirectory: true)
+        let dst = URL(fileURLWithPath: backupStudio.destinationPath, isDirectory: true)
+        let profileName = name ?? BackupProfile.defaultName(sourceURL: src, destinationURL: dst)
+        if let id = selectedBackupProfileID, let index = backupProfiles.firstIndex(where: { $0.id == id }) {
+            backupProfiles[index].name = profileName
+            backupProfiles[index].sourcePath = backupStudio.sourcePath
+            backupProfiles[index].sourceBookmarkData = backupStudio.sourceBookmarkData
+            backupProfiles[index].destinationPath = backupStudio.destinationPath
+            backupProfiles[index].destinationBookmarkData = backupStudio.destinationBookmarkData
+            backupProfiles[index].destinationVolumeUUID = backupStudio.destinationVolumeUUID
+            backupProfiles[index].preferredMode = backupStudio.mode
+            backupProfiles[index].verifySHA256 = backupStudio.verifySHA256
+        } else {
+            let profile = BackupProfile(
+                id: UUID(),
+                name: profileName,
+                sourcePath: backupStudio.sourcePath,
+                sourceBookmarkData: backupStudio.sourceBookmarkData,
+                destinationPath: backupStudio.destinationPath,
+                destinationBookmarkData: backupStudio.destinationBookmarkData,
+                destinationVolumeUUID: backupStudio.destinationVolumeUUID,
+                preferredMode: backupStudio.mode,
+                verifySHA256: backupStudio.verifySHA256,
+                lastCompletedAt: nil,
+                lastRunStatus: nil
+            )
+            backupProfiles.append(profile)
+            selectedBackupProfileID = profile.id
+        }
+        persist()
+    }
+
+    func selectBackupProfile(_ id: UUID) {
+        if selectedBackupProfileID != id {
+            backupStudio.invalidatePreviewFreshness()
+        }
+        selectedBackupProfileID = id
+        guard let profile = backupProfiles.first(where: { $0.id == id }) else { return }
+        backupStudio.applyProfile(from: profile)
+        archivePreferences.destinationPath = profile.destinationPath
+        persist()
+    }
+
+    /// Home → Backup & Sync: restore profile, validate, fresh preview only — never starts copying.
+    func beginHomePreviewArchiveUpdate(profileID: UUID) async {
+        guard let profile = backupProfiles.first(where: { $0.id == profileID }) else { return }
+        selectBackupProfile(profileID)
+        backupStudio.mode = .incremental
+        backupStudio.workflowStep = .preview
+        backupStudio.phase = .idle
+        backupStudio.invalidatePreviewFreshness()
+        _ = await backupStudio.validatePathsForProfile()
+        if backupStudio.destinationTrustConfirmed || backupStudio.destinationTrustMessage == nil {
+            await backupStudio.buildPreview()
+            backupStudio.recordPreviewFreshness(profileID: profileID)
+        }
+        selectedSection = .backupSync
+    }
+
+    func reconnectProfileDestination(profileID: UUID) {
+        selectBackupProfile(profileID)
+        reconnectArchiveDestination()
+        if let index = backupProfiles.firstIndex(where: { $0.id == profileID }) {
+            backupProfiles[index].destinationPath = backupStudio.destinationPath
+            backupProfiles[index].destinationBookmarkData = backupStudio.destinationBookmarkData
+            backupProfiles[index].destinationVolumeUUID = backupStudio.destinationVolumeUUID
+        }
+        persist()
+    }
+
+  func markProfileRunStatus(_ status: BackupProfileRunStatus, completedAt: Date?) {
+        guard let id = selectedBackupProfileID,
+              let index = backupProfiles.firstIndex(where: { $0.id == id }) else { return }
+        backupProfiles[index].lastRunStatus = status
+        if let completedAt, status == .success {
+            backupProfiles[index].lastCompletedAt = completedAt
+        }
+        persist()
+    }
+
     private func persist() {
         let snapshot = WorkspaceSnapshot(
             roots: roots.map(\.record),
-            explorerSelection: currentExplorerSelection()
+            explorerSelection: currentExplorerSelection(),
+            archivePreferences: archivePreferences.destinationPath == nil ? nil : archivePreferences,
+            backupProfiles: backupProfiles.isEmpty ? nil : backupProfiles,
+            selectedBackupProfileID: selectedBackupProfileID,
+            explorerInspectorVisible: explorerInspectorPreferred,
+            sidebarIndexedFoldersExpanded: sidebarIndexedFoldersExpanded
         )
         do {
             try persistence.save(snapshot)
@@ -1321,6 +1807,66 @@ final class WorkspaceModel {
         }
     }
 
+    func openHistory(
+        tab: HistoryPrimaryTab = .backups,
+        changes: HistoryChangesTab? = nil,
+        report: ReportCategory? = nil,
+        profileID: UUID? = nil
+    ) {
+        history.primaryTab = tab
+        if let changes { history.changesTab = changes }
+        history.preselectedReportCategory = report
+        history.selectedProfileID = profileID
+        selectedSection = .historyReports
+        applyInspectorPolicy()
+    }
+
+    func catalogForProfile(_ profile: BackupProfile) -> BackupCatalog {
+        let dest = URL(fileURLWithPath: profile.destinationPath, isDirectory: true)
+        let studio = BackupPathSafety.studioRoot(under: dest)
+        return (try? BackupManifestStore.loadCatalog(studioRoot: studio)) ?? .empty
+    }
+
+    func runConfirmedHistoryRestore(
+        profile: BackupProfile,
+        sourceKey: String,
+        version: Int,
+        destinationFolder: URL,
+        selectedRelativePaths: Set<String>?,
+        restoreEntireVersion: Bool,
+        conflict: BackupRestoreConflictPolicy,
+        verifySHA256: Bool
+    ) async -> (summary: BackupJobSummary?, error: String?) {
+        let access = BackupScopedJobAccess()
+        defer { access.end() }
+        do {
+            let destRoot = try access.resolveDestination(
+                path: profile.destinationPath,
+                bookmarkData: profile.destinationBookmarkData
+            )
+            let studio = BackupPathSafety.studioRoot(under: destRoot)
+            let versionDir = BackupManifestStore.versionDirectory(studioRoot: studio, sourceKey: sourceKey, version: version)
+            let manifest = try BackupManifestStore.loadManifest(versionDir: versionDir)
+            guard manifest.isComplete else {
+                return (nil, "This archive version is incomplete and cannot be restored.")
+            }
+            let summary = try BackupRestoreService.runRestore(
+                manifest: manifest,
+                versionDir: versionDir,
+                studioRoot: studio,
+                sourceKey: sourceKey,
+                destination: destinationFolder,
+                selectedPaths: selectedRelativePaths,
+                restoreEntireVersion: restoreEntireVersion,
+                conflict: conflict,
+                verify: verifySHA256
+            )
+            return (summary, nil)
+        } catch {
+            return (nil, error.localizedDescription)
+        }
+    }
+
     // MARK: - Reports
 
     func cancelReportExport() {
@@ -1352,6 +1898,32 @@ final class WorkspaceModel {
                     privacy: privacy
                 )
                 let context = try await self.reportContext(for: request)
+
+                if category == .detailedInventory && (format == .csv || format == .json) {
+                    let count = try await context.database.countComparisonSubtreeRecords(under: request.anchorNodeID)
+                    let samples = try await context.database.sampleComparisonSubtreeRecords(under: request.anchorNodeID, limit: 40)
+                    let provider = ReportDataProvider()
+                    let lines = samples.map { provider.mapRecord($0, privacy: privacy).displayPath }
+                    var warnings = ["CSV and JSON export all indexed rows via streaming (no 250k cap)."]
+                    warnings.append("HTML, PDF and Markdown remain row-limited — use CSV or JSON for exhaustive inventories.")
+                    if !context.indexIsComplete {
+                        warnings.append("Index scan is incomplete.")
+                    }
+                    await MainActor.run {
+                        self.reportPreview = ReportPreviewModel(
+                            title: "Detailed Inventory",
+                            subtitle: context.rootDisplayName,
+                            format: format,
+                            lineSamples: lines,
+                            estimatedRows: count,
+                            warnings: warnings
+                        )
+                        self.reportExportPhase = .idle
+                    }
+                    await MainActor.run { self.reportExportTask = nil }
+                    return
+                }
+
                 let (_, preview) = try await self.reportGenerator.generate(
                     request: request,
                     database: context.database,
@@ -1403,32 +1975,87 @@ final class WorkspaceModel {
                     privacy: privacy
                 )
                 let context = try await self.reportContext(for: request)
-                let (document, preview) = try await self.reportGenerator.generate(
-                    request: request,
-                    database: context.database,
-                    rootDisplayName: context.rootDisplayName,
-                    scopeRelativePath: context.scopeRelativePath,
-                    indexBuildToken: context.indexBuildToken,
-                    scanTimestamp: context.scanTimestamp,
-                    indexIsComplete: context.indexIsComplete,
-                    scanPhaseSummary: context.scanPhaseSummary,
-                    intelligence: context.intelligence,
-                    progress: { progress, message in
+
+                if category == .detailedInventory && (format == .csv || format == .json) {
+                    let provider = ReportDataProvider()
+                    let provenance = provider.buildProvenance(
+                        request: request,
+                        rootDisplayName: context.rootDisplayName,
+                        scopeRelativePath: context.scopeRelativePath,
+                        indexBuildToken: context.indexBuildToken,
+                        scanTimestamp: context.scanTimestamp,
+                        indexIsComplete: context.indexIsComplete,
+                        scanPhaseSummary: context.scanPhaseSummary
+                    )
+                    let cancelCheck: @Sendable () -> Bool = { Task.isCancelled }
+                    let progress: @Sendable (Double, String) -> Void = { progress, message in
                         Task { @MainActor in
                             self.reportExportPhase = .running(progress: progress, message: message)
                         }
                     }
-                )
-                let data = try await self.reportGenerator.serialize(
-                    document: document,
-                    format: format,
-                    sections: sections,
-                    privacy: privacy
-                )
-                try ReportExportService.writeAtomically(data: data, to: destinationURL)
-                await MainActor.run {
-                    self.reportPreview = preview
-                    self.reportExportPhase = .complete
+                    let result: StreamingInventoryExportResult
+                    if format == .csv {
+                        result = try await ReportStreamingInventoryExporter.exportCSV(
+                            database: context.database,
+                            anchorNodeID: request.anchorNodeID,
+                            provenance: provenance,
+                            privacy: privacy,
+                            destinationURL: destinationURL,
+                            indexIsComplete: context.indexIsComplete,
+                            isCancelled: cancelCheck,
+                            progress: progress
+                        )
+                    } else {
+                        result = try await ReportStreamingInventoryExporter.exportJSON(
+                            database: context.database,
+                            anchorNodeID: request.anchorNodeID,
+                            provenance: provenance,
+                            privacy: privacy,
+                            destinationURL: destinationURL,
+                            indexIsComplete: context.indexIsComplete,
+                            isCancelled: cancelCheck,
+                            progress: progress
+                        )
+                    }
+                    await MainActor.run {
+                        self.reportPreview = ReportPreviewModel(
+                            title: "Detailed Inventory",
+                            subtitle: context.rootDisplayName,
+                            format: format,
+                            lineSamples: [],
+                            estimatedRows: result.totalRows,
+                            warnings: result.warnings
+                        )
+                        self.reportExportPhase = .complete
+                    }
+                } else {
+                    let (document, preview) = try await self.reportGenerator.generate(
+                        request: request,
+                        database: context.database,
+                        rootDisplayName: context.rootDisplayName,
+                        scopeRelativePath: context.scopeRelativePath,
+                        indexBuildToken: context.indexBuildToken,
+                        scanTimestamp: context.scanTimestamp,
+                        indexIsComplete: context.indexIsComplete,
+                        scanPhaseSummary: context.scanPhaseSummary,
+                        intelligence: context.intelligence,
+                        progress: { progress, message in
+                            Task { @MainActor in
+                                self.reportExportPhase = .running(progress: progress, message: message)
+                            }
+                        }
+                    )
+                    let data = try await self.reportGenerator.serialize(
+                        document: document,
+                        format: format,
+                        sections: sections,
+                        privacy: privacy
+                    )
+                    try ReportExportService.writeAtomically(data: data, to: destinationURL)
+                    await MainActor.run {
+                        self.reportPreview = preview
+                        self.reportExportPhase = .complete
+                    }
                 }
             } catch is CancellationError {
                 await MainActor.run { self.reportExportPhase = .cancelled }

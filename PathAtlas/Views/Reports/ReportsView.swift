@@ -5,6 +5,9 @@ import UniformTypeIdentifiers
 struct ReportsView: View {
     @Environment(WorkspaceModel.self) private var workspaceModel
 
+    var initialCategory: ReportCategory?
+    var initialFormat: ReportFormat?
+
     @State private var category: ReportCategory = .folderOverview
     @State private var format: ReportFormat = .html
     @State private var sections: Set<ReportSection> = ReportSection.defaults(for: .folderOverview)
@@ -34,6 +37,13 @@ struct ReportsView: View {
         .onChange(of: privacy) { _, _ in Task { await refreshPreview() } }
         .onChange(of: workspaceModel.selectedRootID) { _, _ in Task { await refreshPreview() } }
         .task { await refreshPreview() }
+        .onAppear {
+            if let initialCategory {
+                category = initialCategory
+                sections = ReportSection.defaults(for: initialCategory)
+            }
+            if let initialFormat { format = initialFormat }
+        }
     }
 
     private var header: some View {

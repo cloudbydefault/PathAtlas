@@ -39,8 +39,8 @@ struct CompareView: View {
             Text("Compare indexed directory trees using SQLite metadata—no rescan and no filesystem changes.")
                 .font(PathAtlasDesign.Typography.body)
                 .foregroundStyle(.secondary)
-            Button("Structure Timeline…") {
-                workspaceModel.selectedSection = .timeline
+            Button("Folder timeline…") {
+                workspaceModel.openHistory(tab: .changes, changes: .compare)
             }
             .font(PathAtlasDesign.Typography.caption)
         }

@@ -7,7 +7,14 @@ struct PersistedExplorerSelection: Codable, Sendable, Equatable {
 }
 
 struct WorkspaceSnapshot: Codable, Sendable, Equatable {
-    var version: Int = 2
+    var version: Int = 3
     var roots: [WorkspaceRootRecord] = []
     var explorerSelection: PersistedExplorerSelection?
+    var archivePreferences: WorkspaceArchivePreferences?
+    var backupProfiles: [BackupProfile]?
+    var selectedBackupProfileID: UUID?
+    /// When nil, Explorer restores inspector preference default (hidden until selection).
+    var explorerInspectorVisible: Bool?
+    /// When nil, indexed folders sidebar section starts collapsed.
+    var sidebarIndexedFoldersExpanded: Bool?
 }

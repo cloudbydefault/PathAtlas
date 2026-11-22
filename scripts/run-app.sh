@@ -35,19 +35,26 @@ fi
 echo "==> Regenerating Xcode project"
 xcodegen generate > "${LOG_DIR}/xcodegen-${STAMP}.log" 2>&1
 
-echo "==> Building PathAtlas (Debug) — full log: ${BUILD_LOG}"
+echo "==> Building PathAtlas (Debug, unsigned) — full log: ${BUILD_LOG}"
 if ! xcodebuild \
   -scheme PathAtlas \
   -project PathAtlas.xcodeproj \
+  -configuration Debug \
   -destination 'platform=macOS' \
   -derivedDataPath "$DERIVED" \
+  CODE_SIGNING_ALLOWED=NO \
+  CODE_SIGN_IDENTITY=- \
   build >"$BUILD_LOG" 2>&1; then
-  echo "ERROR: xcodebuild build failed — see ${BUILD_LOG}" >&2
+  echo "ERROR: xcodebuild build failed — full log: ${BUILD_LOG}" >&2
+  echo "---- xcodebuild errors (grep) ----" >&2
+  grep -E -n 'error:|signing certificate|BUILD FAILED' "$BUILD_LOG" >&2 || true
+  echo "---- last 40 lines ----" >&2
   tail -40 "$BUILD_LOG" >&2
   exit 1
 fi
 if ! grep -Fq '** BUILD SUCCEEDED **' "$BUILD_LOG"; then
-  echo "ERROR: Build log missing BUILD SUCCEEDED — will not launch." >&2
+  echo "ERROR: Build log missing BUILD SUCCEEDED — will not launch. Log: ${BUILD_LOG}" >&2
+  grep -E -n 'error:|BUILD FAILED' "$BUILD_LOG" >&2 || true
   tail -40 "$BUILD_LOG" >&2
   exit 1
 fi
@@ -59,6 +66,13 @@ if [[ ! -d "$APP" ]] || [[ ! -x "$EXEC" ]]; then
 fi
 
 RESOLVED_APP="$(cd "$(dirname "$APP")" && pwd)/$(basename "$APP")"
+
+if [[ -d "/Applications/PathAtlas.app" ]]; then
+  INSTALLED_VER="$(plutil -extract CFBundleShortVersionString raw "/Applications/PathAtlas.app/Contents/Info.plist" 2>/dev/null || echo unknown)"
+  echo "==> NOTE: /Applications/PathAtlas.app exists (version ${INSTALLED_VER})."
+  echo "    Launch Services may prefer it for com.pathatlas.app; test this build path in Finder:"
+  echo "    ${RESOLVED_APP}"
+fi
 
 echo "==> Verifying app icon in bundle"
 if ! /bin/bash "${ROOT}/scripts/verify-app-icon.sh" "$RESOLVED_APP" >"${LOG_DIR}/icon-verify-${STAMP}.log" 2>&1; then

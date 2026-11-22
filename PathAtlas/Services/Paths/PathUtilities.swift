@@ -17,6 +17,17 @@ enum PathUtilities {
     }
 
     /// True when `candidate` is the same path or nested inside `root`.
+    static func relativePath(from root: String, to target: String) -> String {
+        let normRoot = normalizedPath(root)
+        let normTarget = normalizedPath(target)
+        if normTarget == normRoot { return "." }
+        let prefix = normRoot + "/"
+        guard normTarget.hasPrefix(prefix) else {
+            return (normTarget as NSString).lastPathComponent
+        }
+        return String(normTarget.dropFirst(prefix.count))
+    }
+
     static func path(_ candidate: String, isContainedIn root: String) -> Bool {
         let normCandidate = normalizedPath(candidate)
         let normRoot = normalizedPath(root)

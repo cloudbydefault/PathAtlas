@@ -209,17 +209,18 @@ struct ExplorerOutlineView: NSViewRepresentable {
 
         func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
             guard let row = item as? OutlineItem else { return false }
+            if row.isLoadingPlaceholder { return false }
             if row.node.kind == .file || row.node.kind == .symlink { return false }
             return row.node.directChildCount > 0 || row.node.kind == .directory || row.node.kind == .package
         }
 
         func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
             if item == nil, let rootItem { return rootItem }
-            guard let folder = item as? OutlineItem,
-                  let childIDs = childIDsByParent[folder.node.id],
+            guard let folder = item as? OutlineItem else { return OutlineItem.loading(in: rootID) }
+            guard let childIDs = childIDsByParent[folder.node.id],
                   index < childIDs.count,
                   let childItem = itemByNodeID[childIDs[index]] else {
-                return item
+                return OutlineItem.loading(in: rootID)
             }
             return childItem
         }
@@ -255,7 +256,7 @@ struct ExplorerOutlineView: NSViewRepresentable {
                     textField.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
                 ])
             }
-            cell.textField?.stringValue = row.node.name
+            cell.textField?.stringValue = row.isLoadingPlaceholder ? "Loading…" : row.node.name
             cell.imageView?.image = icon(for: row.node.kind)
             cell.toolTip = row.node.absolutePath
             return cell
@@ -278,7 +279,8 @@ struct ExplorerOutlineView: NSViewRepresentable {
             guard !isSyncingSelectionToModel,
                   let outlineView = notification.object as? NSOutlineView else { return }
             let row = outlineView.selectedRow
-            guard row >= 0, let item = outlineView.item(atRow: row) as? OutlineItem else { return }
+            guard row >= 0, let item = outlineView.item(atRow: row) as? OutlineItem,
+                  !item.isLoadingPlaceholder, item.node.id >= 0 else { return }
             workspaceModel.selectIndexedNode(item.node, pushHistory: false, revealInOutline: false)
         }
 
@@ -345,9 +347,37 @@ struct ExplorerOutlineView: NSViewRepresentable {
     final class OutlineItem: NSObject {
         var node: IndexedNodeRow
         let rootID: UUID
-        init(node: IndexedNodeRow, rootID: UUID) {
+        let isLoadingPlaceholder: Bool
+
+        init(node: IndexedNodeRow, rootID: UUID, isLoadingPlaceholder: Bool = false) {
             self.node = node
             self.rootID = rootID
+            self.isLoadingPlaceholder = isLoadingPlaceholder
+        }
+
+        static func loading(in rootID: UUID) -> OutlineItem {
+            OutlineItem(
+                node: IndexedNodeRow(
+                    id: -1,
+                    rootID: rootID,
+                    parentID: nil,
+                    name: "Loading…",
+                    relativePath: "",
+                    absolutePath: "",
+                    kind: .directory,
+                    fileExtension: nil,
+                    logicalSize: 0,
+                    allocatedSize: 0,
+                    modificationDate: nil,
+                    directChildCount: 0,
+                    subtreeFileCount: 0,
+                    subtreeDirectoryCount: 0,
+                    subtreeLogicalSize: 0,
+                    subtreeAllocatedSize: 0
+                ),
+                rootID: rootID,
+                isLoadingPlaceholder: true
+            )
         }
     }
 }

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Regenerates all AppIcon.appiconset sizes from AppIcon-1024.png
+# Regenerates all AppIcon.appiconset sizes + BrandMark from the canonical master only:
+#   PathAtlas/Assets/AppIcon-1024.png
+# (Does not read PathAtlas-NewIcon.png or other root-level drop-ins — copy into AppIcon-1024.png first.)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ICONSET="${ROOT}/PathAtlas/Assets.xcassets/AppIcon.appiconset"
@@ -17,12 +19,15 @@ if [[ "$WIDTH" != "1024" || "$HEIGHT" != "1024" ]]; then
   exit 1
 fi
 
-for size in 16 32 128 256 512; do
-  sips -z "$size" "$size" "$SRC" --out "${ICONSET}/icon_${size}x${size}.png" >/dev/null
-  dbl=$((size * 2))
-  sips -z "$dbl" "$dbl" "$SRC" --out "${ICONSET}/icon_${size}x${size}@2x.png" >/dev/null
-done
+WORK="$(mktemp -t pathatlas-icon-flat.XXXXXX.png)"
+trap 'rm -f "$WORK"' EXIT
+swift "${ROOT}/scripts/FlattenAppIcon.swift" "$SRC" "$WORK"
 
+for size in 16 32 128 256 512; do
+  sips -z "$size" "$size" "$WORK" --out "${ICONSET}/icon_${size}x${size}.png" >/dev/null
+  dbl=$((size * 2))
+  sips -z "$dbl" "$dbl" "$WORK" --out "${ICONSET}/icon_${size}x${size}@2x.png" >/dev/null
+done
 BRAND="${ROOT}/PathAtlas/Assets.xcassets/BrandMark.imageset"
 mkdir -p "$BRAND"
 cp "${ICONSET}/icon_128x128.png" "${BRAND}/brand128.png"

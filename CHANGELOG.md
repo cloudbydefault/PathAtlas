@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.0 — development (branch `feature/backup-studio-v0.9`)
+
+### Added
+- **Backup Studio** — Copy Once, versioned incremental backup, and restore from backup history ([docs/BACKUP_STUDIO.md](docs/BACKUP_STUDIO.md)).
+- Managed backup metadata under `{destination}/.pathatlas-backup-studio/` with catalog, per-version manifests, payload store, and resume journal.
+- Optional SHA-256 content verification; restore with conflict policy and content-ref resolution across versions.
+- `BackupStudioTests` suite (path safety, copy, incremental two-version UAT scenario, resume, corrupt manifest).
+
+### Notes
+- Not released on GitHub; `MARKETING_VERSION` 0.9.0 on the feature branch only.
+- v0.8.0-beta.1 tag and production Application Support paths unchanged.
+
 ## 0.8.0 — 2025-10-23 (Beta 1)
 
 ### Added

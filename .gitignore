@@ -1,5 +1,7 @@
 PathAtlas/App/BuildInfo.generated.swift
 build/
+# Local Launch Services icon probe bundles (scripts/probe-launchservices-icon.sh).
+build/icon-probe/
 DerivedData/
 dist/
 *.dmg

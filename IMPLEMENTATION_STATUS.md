@@ -1,6 +1,33 @@
 # PathAtlas Implementation Status
 
-## v0.6.1 (current)
+## v0.9.0 (development — `feature/backup-studio-v0.9`)
+
+| Area | Status |
+|------|--------|
+| UX blueprint (`docs/UX_*.md`) + migration UX-F | Done |
+| Five-pillar shell (Home, Backup & Sync, Explorer, Storage, History) | Done |
+| Home dashboard (profiles, preview bridge, real volumes) | Done |
+| Backup & Sync UX-C wizard (profiles, volume trust, capacity) | Done |
+| Backup Studio engine (Copy Once / Incremental / Restore) | Done (unchanged on-disk format) |
+| `BackupCopyEngine`, path safety, atomic partial writes | Done |
+| Incremental manifests + catalog under `.pathatlas-backup-studio/` | Done |
+| SHA-256 optional verification | Done |
+| Resume journal + auto-resume on Start | Done |
+| `BackupRestoreService` + restore history UI | Done |
+| `BackupStudioTests` (isolated temp dirs) | Done |
+| Security-scoped bookmarks during long jobs | Partial — panel access only |
+| Extended attributes / resource forks | Best-effort; limitations documented |
+| Manual Phase 11 UAT on your machine | Pending |
+| GitHub release / tag for v0.9.0 | **Not published** (per guardrails) |
+
+## v0.8.0 (published beta)
+
+| Area | Status |
+|------|--------|
+| GitHub prerelease `v0.8.0-beta.1` | Published |
+| Reports, Timeline, Compare (v0.6–0.7 stack) | Done |
+
+## v0.6.1
 
 | Area | Status |
 |------|--------|
