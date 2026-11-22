@@ -20,11 +20,9 @@ Standard Mac folders (Desktop, Documents, Downloads, Pictures, Movies and Music)
 
 ## Screenshots
 
-V1 marketing captures use the fictional [demo workspace](beta-demo/fixtures/DemoWorkspace) only — never real Downloads or personal paths.
+![PathAtlas V1 — Home dashboard with My Folders and quick actions](screenshots/01-v1-home.png)
 
-<!-- Hero image (add after capture + visual privacy review): ![PathAtlas V1 Home](screenshots/01-v1-home.png) -->
-
-Automated capture requires **Accessibility** and **Screen Recording** for Terminal or Cursor; see [capture-v1-screenshots.sh](beta-demo/capture-v1-screenshots.sh) and [checklist](docs/V1_SCREENSHOT_RELEASE_CHECKLIST.md). A README hero PNG will land in `screenshots/01-v1-home.png` after the next successful capture on your Mac.
+*Actual PathAtlas v1.0.0-beta.1 macOS screenshot supplied by the app owner. The Home screen shows folder shortcuts and quick actions; no personal file inventory is displayed.*
 
 ## Requirements & local development
 
