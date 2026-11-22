@@ -12,6 +12,7 @@ struct ExplorerNavigationState {
 
     var extensionFilter: String?
     var extensionFilterScope: ExtensionFilterScope = .workspace
+    var showLargestFiles: Bool = false
 
     /// Consumed once by Explorer outline to expand/select/scroll.
     var pendingOutlineReveal: ExplorerNavigationTarget?

@@ -26,11 +26,11 @@ final class ExplorerSmokeUITests: XCTestCase {
         sleep(2)
         XCTAssertTrue(app.exists, "PathAtlas should remain running after selecting Explorer")
 
-        let overview = app.staticTexts["Overview"].firstMatch
-        if overview.waitForExistence(timeout: 3) {
-            overview.click()
+        let home = app.staticTexts["Home"].firstMatch
+        if home.waitForExistence(timeout: 3) {
+            home.click()
             sleep(1)
         }
-        XCTAssertTrue(app.exists, "PathAtlas should remain running after returning to Overview")
+        XCTAssertTrue(app.exists, "PathAtlas should remain running after returning to Home")
     }
 }

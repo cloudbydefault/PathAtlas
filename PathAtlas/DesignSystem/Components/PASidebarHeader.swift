@@ -15,9 +15,10 @@ struct PASidebarHeader: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("PathAtlas")
                         .font(PathAtlasDesign.Typography.appTitle)
-                    Text("Explore • Understand • Compare")
+                    Text("Your Mac, understood")
                         .font(PathAtlasDesign.Typography.tagline)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
         }

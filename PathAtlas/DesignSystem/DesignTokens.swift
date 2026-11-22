@@ -3,14 +3,22 @@ import SwiftUI
 enum PathAtlasDesign {
     static let accent = Color("AccentColor", bundle: .main)
 
+    enum Semantic {
+        static let statusSuccess = Color.green
+        static let statusWarning = Color.orange
+        static let statusError = Color.red
+    }
+
     enum Colors {
-        static let sidebarGradientTop = Color(red: 0.08, green: 0.14, blue: 0.28)
-        static let sidebarGradientBottom = Color(red: 0.05, green: 0.08, blue: 0.16)
+        static let sidebarGradientTop = Color(nsColor: .windowBackgroundColor)
+        static let sidebarGradientBottom = Color(nsColor: .controlBackgroundColor)
+        static let sidebarSelection = accent.opacity(0.14)
         static let cardFill = Color(nsColor: .controlBackgroundColor).opacity(0.65)
         static let cardStroke = Color.primary.opacity(0.08)
         static let toolbarFill = Color(nsColor: .windowBackgroundColor).opacity(0.92)
         static let explorerTreeBackground = Color(nsColor: .textBackgroundColor).opacity(0.35)
-        static let selectionTint = accent.opacity(0.18)
+        static let selectionTint = accent.opacity(0.14)
+        static let sidebarPrimaryText = Color.primary
     }
 
     enum Spacing {
@@ -30,14 +38,16 @@ enum PathAtlasDesign {
     }
 
     enum Typography {
-        static let appTitle = Font.system(.title3, design: .rounded).weight(.bold)
-        static let tagline = Font.system(.caption, design: .rounded).weight(.medium)
-        static let title = Font.system(.title2, design: .rounded).weight(.semibold)
-        static let headline = Font.system(.headline, design: .rounded)
-        static let body = Font.system(.body)
-        static let caption = Font.system(.caption)
+        static let appTitle = Font.system(size: 17, weight: .bold, design: .rounded)
+        static let tagline = Font.system(size: 12, weight: .medium, design: .rounded)
+        static let title = Font.system(size: 22, weight: .semibold, design: .rounded)
+        static let headline = Font.system(size: 15, weight: .semibold, design: .rounded)
+        static let body = Font.system(size: 14)
+        static let callout = Font.system(size: 13)
+        static let caption = Font.system(size: 12)
+        static let sidebarNav = Font.system(size: 14, weight: .medium)
         static let mono = Font.system(.caption, design: .monospaced)
-        static let sectionLabel = Font.system(.caption, design: .rounded).weight(.semibold)
+        static let sectionLabel = Font.system(size: 11, weight: .semibold, design: .rounded)
     }
 }
 
@@ -45,15 +55,14 @@ struct PASidebarBackground: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        if colorScheme == .dark {
-            LinearGradient(
-                colors: [PathAtlasDesign.Colors.sidebarGradientTop, PathAtlasDesign.Colors.sidebarGradientBottom],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        } else {
-            Color(nsColor: .windowBackgroundColor)
-        }
+        LinearGradient(
+            colors: [
+                PathAtlasDesign.Colors.sidebarGradientTop,
+                PathAtlasDesign.Colors.sidebarGradientBottom.opacity(colorScheme == .dark ? 1 : 0.6)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
     }
 }
 

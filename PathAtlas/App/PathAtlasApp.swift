@@ -1,8 +1,15 @@
 import AppKit
 import SwiftUI
 
+private final class PathAtlasAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        AppIconRegistration.applyBundledApplicationIcon()
+    }
+}
+
 @main
 struct PathAtlasApp: App {
+    @NSApplicationDelegateAdaptor(PathAtlasAppDelegate.self) private var appDelegate
     @State private var workspaceModel = WorkspaceModel()
     @State private var showAbout = false
 

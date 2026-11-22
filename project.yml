@@ -34,6 +34,10 @@ targets:
         basedOnDependencyAnalysis: false
         script: |
           /bin/bash "${SRCROOT}/scripts/generate-build-info.sh"
+      - name: Sync App Icon Assets
+        basedOnDependencyAnalysis: false
+        script: |
+          /bin/bash "${SRCROOT}/scripts/sync-app-icon.sh"
     postBuildScripts:
       - name: Compile App Icon ICNS
         basedOnDependencyAnalysis: false
@@ -50,9 +54,10 @@ targets:
         INFOPLIST_KEY_LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         INFOPLIST_KEY_NSHumanReadableCopyright: "Copyright © 2025 PathAtlas"
         CURRENT_PROJECT_VERSION: "1"
-        MARKETING_VERSION: "0.8.0"
+        MARKETING_VERSION: "0.9.0"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_CFBundleIconName: AppIcon
+        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         OTHER_LDFLAGS: "-lsqlite3 -weak_framework FoundationModels"
     dependencies:

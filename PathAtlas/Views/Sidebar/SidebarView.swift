@@ -16,7 +16,7 @@ struct SidebarView: View {
             }
 
             Section {
-                ForEach(AppSection.allCases) { section in
+                ForEach(AppSection.primaryNavigation) { section in
                     NavigationLink(value: section) {
                         sidebarRow(for: section)
                     }
@@ -25,56 +25,34 @@ struct SidebarView: View {
             } header: {
                 Text("Navigate")
                     .font(PathAtlasDesign.Typography.sectionLabel)
+                    .textCase(.uppercase)
                     .foregroundStyle(.secondary)
             }
 
-            Section {
+            Section(isExpanded: indexedFoldersExpanded) {
                 if workspaceModel.roots.isEmpty {
-                    Text("No roots yet")
-                        .font(PathAtlasDesign.Typography.caption)
+                    Text("Add folders from Home or Explorer")
+                        .font(PathAtlasDesign.Typography.callout)
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(workspaceModel.roots) { root in
                         Button {
                             selectedRootID = root.id
-                            workspaceModel.selectRoot(root.id)
+                            workspaceModel.openRootInExplorer(root.id)
                         } label: {
                             rootRow(root)
                         }
                         .buttonStyle(.plain)
                         .listRowBackground(
                             selectedRootID == root.id
-                                ? PathAtlasDesign.Colors.selectionTint
+                                ? PathAtlasDesign.Colors.sidebarSelection
                                 : Color.clear
                         )
+                        .accessibilityLabel("\(root.record.displayName), indexed folder")
                     }
                 }
             } header: {
-                Text("Workspace")
-                    .font(PathAtlasDesign.Typography.sectionLabel)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section {
-                Label {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Indexed files")
-                        Text("\(workspaceModel.workspaceStats.totalFiles)")
-                            .font(PathAtlasDesign.Typography.mono)
-                            .foregroundStyle(.secondary)
-                    }
-                } icon: {
-                    Image(systemName: "doc.text.magnifyingglass")
-                }
-                .font(PathAtlasDesign.Typography.caption)
-
-                Label("Settings", systemImage: "gearshape")
-                    .foregroundStyle(.tertiary)
-                    .font(PathAtlasDesign.Typography.caption)
-            } header: {
-                Text("Summary")
-                    .font(PathAtlasDesign.Typography.sectionLabel)
-                    .foregroundStyle(.secondary)
+                indexedFoldersHeader
             }
         }
         .listStyle(.sidebar)
@@ -82,34 +60,52 @@ struct SidebarView: View {
         .background(PASidebarBackground())
     }
 
+    private var indexedFoldersExpanded: Binding<Bool> {
+        Binding(
+            get: { workspaceModel.sidebarIndexedFoldersExpanded },
+            set: { workspaceModel.setSidebarIndexedFoldersExpanded($0) }
+        )
+    }
+
+    private var indexedFoldersHeader: some View {
+        HStack(spacing: PathAtlasDesign.Spacing.xs) {
+            Text("Indexed folders")
+                .font(PathAtlasDesign.Typography.sectionLabel)
+                .textCase(.uppercase)
+            Text("(\(workspaceModel.roots.count))")
+                .font(PathAtlasDesign.Typography.sectionLabel)
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Indexed folders, \(workspaceModel.roots.count) folders")
+    }
+
     @ViewBuilder
     private func sidebarRow(for section: AppSection) -> some View {
         Label {
-            HStack {
-                Text(section.title)
-                if !section.isAvailable {
-                    Spacer(minLength: 4)
-                    Text("Soon")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                }
-            }
+            Text(section.title)
+                .font(PathAtlasDesign.Typography.sidebarNav)
+                .lineLimit(1)
         } icon: {
             Image(systemName: section.symbolName)
                 .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(selectedSection == section ? PathAtlasDesign.accent : .primary)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(selectedSection == section ? PathAtlasDesign.accent : PathAtlasDesign.Colors.sidebarPrimaryText)
+                .frame(width: 20)
         }
+        .padding(.vertical, 4)
+        .accessibilityLabel("\(section.title), \(section.subtitle)")
     }
 
     @ViewBuilder
     private func rootRow(_ root: WorkspaceRootState) -> some View {
-        HStack(spacing: PathAtlasDesign.Spacing.xs) {
+        HStack(spacing: PathAtlasDesign.Spacing.sm) {
             Image(systemName: root.record.isFileRoot ? "doc.fill" : "folder.fill")
                 .foregroundStyle(PathAtlasDesign.accent)
-                .font(.caption)
+                .font(.system(size: 14))
             VStack(alignment: .leading, spacing: 2) {
                 Text(root.record.displayName)
-                    .font(PathAtlasDesign.Typography.body)
+                    .font(PathAtlasDesign.Typography.callout)
                     .lineLimit(1)
                 if root.scanPhase == .completed {
                     Text("\(root.inventory.fileCount) files")
@@ -122,6 +118,6 @@ struct SidebarView: View {
                 }
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 3)
     }
 }

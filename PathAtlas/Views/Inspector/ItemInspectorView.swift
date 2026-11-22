@@ -23,7 +23,14 @@ struct ItemInspectorView: View {
             Divider()
 
             Group {
-                if let node = workspaceModel.selectedIndexedNode {
+                if !workspaceModel.inspectorContentAllowed {
+                    PAEmptyStateView(
+                        symbolName: "sidebar.trailing",
+                        title: "No Inspector Here",
+                        message: "Open Explorer and select a file or folder to see details."
+                    )
+                    .padding(PathAtlasDesign.Spacing.md)
+                } else if let node = workspaceModel.selectedIndexedNode {
                     ScrollView {
                         VStack(alignment: .leading, spacing: PathAtlasDesign.Spacing.md) {
                             inspectorHeader(node)

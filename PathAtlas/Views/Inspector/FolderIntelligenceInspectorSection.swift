@@ -3,6 +3,7 @@ import SwiftUI
 struct FolderIntelligenceInspectorSection: View {
     @Environment(WorkspaceModel.self) private var workspaceModel
     let node: IndexedNodeRow
+    var allowsIntelligenceNavigation: Bool = true
 
     var body: some View {
         PACard {
@@ -11,10 +12,12 @@ struct FolderIntelligenceInspectorSection: View {
                     Label("Understanding", systemImage: "sparkles")
                         .font(PathAtlasDesign.Typography.headline)
                     Spacer()
-                    Button("Open Intelligence") {
-                        workspaceModel.selectedSection = .intelligence
+                    if allowsIntelligenceNavigation {
+                        Button("Open Intelligence") {
+                            workspaceModel.selectedSection = .intelligence
+                        }
+                        .controlSize(.small)
                     }
-                    .controlSize(.small)
                 }
 
                 compactBody

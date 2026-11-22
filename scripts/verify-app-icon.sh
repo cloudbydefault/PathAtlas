@@ -65,8 +65,8 @@ fi
 ICNS_BYTES="$(stat -f '%z' "$ICNS")"
 echo "  AppIcon.icns: ${ICNS_BYTES} bytes, modified $(stat -f '%Sm' -t '%Y-%m-%d %H:%M:%S' "$ICNS")"
 
-if [[ -f "${APP}/Contents/Resources/AppIcon-1024.png" ]]; then
-  echo "  ERROR: AppIcon-1024.png must not be copied into the app bundle" >&2
+if ls "${APP}/Contents/Resources"/AppIcon-1024*.png >/dev/null 2>&1; then
+  echo "  ERROR: AppIcon-1024*.png must not be copied into the app bundle" >&2
   exit 1
 fi
 
@@ -107,34 +107,50 @@ if iconutil -c iconset "$ICNS" -o "${TMPICONSET}/probe.iconset" 2>/dev/null; the
     CENTER="$(sips -c 1 1 -p 128 128 "$SAMPLE" --out /tmp/pa-icon-center.png 2>/dev/null && md5 -q /tmp/pa-icon-center.png || echo missing)"
     echo "  Decoded 256px slot center pixel hash: ${CENTER}"
   fi
-  if [[ -f "$SRC_1024" && -f "$BUILT_512" ]]; then
-    REF_512="$(mktemp -t pa-icon-ref-512.XXXXXX.png)"
-    sips -z 1024 1024 "$SRC_1024" --out "$REF_512" >/dev/null 2>&1 || true
-    REF_HASH="$(md5 -q "$REF_512" 2>/dev/null || echo missing)"
+    if [[ -f "$BUILT_512" ]]; then
     BUILT_HASH="$(md5 -q "$BUILT_512" 2>/dev/null || echo missing)"
-    echo "  Built 1024px slot MD5: ${BUILT_HASH}"
-    if [[ "$REF_HASH" == "$BUILT_HASH" ]]; then
-      echo "  Source vs built 1024px artwork: match"
-    else
-      echo "  WARN: Built icon 1024px MD5 differs from source (re-run sync-app-icon.sh)" >&2
+    echo "  Built 1024px slot MD5 (from .icns): ${BUILT_HASH}"
+    if [[ -f "${ICONSET}/icon_512x512@2x.png" ]]; then
+      CAT_HASH="$(md5 -q "${ICONSET}/icon_512x512@2x.png")"
+      echo "  Catalog icon_512x512@2x.png MD5: ${CAT_HASH}"
+      if [[ "$CAT_HASH" == "$BUILT_HASH" ]]; then
+        echo "  Catalog vs .icns 1024px slot: byte-identical"
+      else
+        echo "  NOTE: iconutil may re-encode PNGs inside .icns (MD5 can differ from catalog PNG)."
+      fi
     fi
-    rm -f "$REF_512"
+    if command -v python3 >/dev/null && python3 -c "import PIL" 2>/dev/null; then
+      if python3 "${ROOT}/scripts/icon-visible-artwork-check.py" "$BUILT_512" "${TMPICONSET}/probe.iconset/icon_256x256.png" 2>&1; then
+        echo "  Visible artwork check: OK (non-blank center, sufficient opaque pixels)"
+      else
+        echo "  ERROR: Bundled icon PNGs look blank to Icon Services" >&2
+        exit 1
+      fi
+    else
+      HAS_ALPHA="$(sips -g hasAlpha "$BUILT_512" 2>/dev/null | awk '/hasAlpha/{print $2}')"
+      if [[ "$HAS_ALPHA" == "yes" ]]; then
+        echo "  WARN: 1024px slot still has alpha — run sync-app-icon.sh (FlattenAppIcon.swift)" >&2
+      else
+        echo "  Visible artwork check: 1024px slot is opaque (Pillow not installed; limited check)"
+      fi
+    fi
   fi
-  if [[ -f "$SRC_1024" && -f "${ICONSET}/icon_512x512@2x.png" ]]; then
-    CAT_HASH="$(md5 -q "${ICONSET}/icon_512x512@2x.png")"
-    REF512="$(mktemp -t pa-icon-cat-ref.XXXXXX.png)"
-    sips -z 1024 1024 "$SRC_1024" --out "$REF512" >/dev/null
-    if [[ "$(md5 -q "$REF512")" == "$CAT_HASH" ]]; then
-      echo "  Catalog icon_512x512@2x.png matches source"
-    else
-      echo "  ERROR: Catalog icon_512x512@2x.png out of sync with AppIcon-1024.png" >&2
-      rm -f "$REF512"
-      exit 1
-    fi
-    rm -f "$REF512"
+  FROM_ICNS="$(swift -e 'import AppKit; let u=URL(fileURLWithPath:"'"$ICNS"'"); guard let img=NSImage(contentsOf:u) else { print(0); exit(0) }; print(img.representations.map{Int($0.pixelsWide)}.max() ?? 0)' 2>/dev/null || echo 0)"
+  echo "  NSImage(contentsOf: AppIcon.icns) max width: ${FROM_ICNS}px"
+  if [[ "${FROM_ICNS:-0}" -lt 256 ]]; then
+    echo "  ERROR: AppIcon.icns does not decode to multi-resolution artwork" >&2
+    exit 1
   fi
 fi
 rm -rf "$TMPICONSET"
+
+BID="$(plutil -extract CFBundleIdentifier raw "$INFO" 2>/dev/null || echo "")"
+DUP_COUNT="$(mdfind "kMDItemCFBundleIdentifier == '${BID}'" 2>/dev/null | wc -l | tr -d ' ')"
+if [[ "$DUP_COUNT" -gt 1 ]]; then
+  echo "  WARN: ${DUP_COUNT} bundles share CFBundleIdentifier ${BID} — Finder/Dock may show the wrong icon:"
+  mdfind "kMDItemCFBundleIdentifier == '${BID}'" 2>/dev/null | sed 's/^/    /'
+  echo "  Prefer the build you are testing; consider renaming/removing stale installs (e.g. /Applications/PathAtlas.app 0.8.x)."
+fi
 
 WS_MAX_W="$(swift -e 'import AppKit; let i=NSWorkspace.shared.icon(forFile: "'"$APP"'"); var m=0; for r in i.representations { m=max(m,Int(r.pixelsWide)) }; print(m)' 2>/dev/null || echo 0)"
 if [[ "${WS_MAX_W:-0}" -ge 512 ]]; then
@@ -147,7 +163,11 @@ else
 fi
 
 echo ""
-echo "==> If Finder shows the correct icon but Dock does not:"
+echo "==> Automated checks passed: resources, plist, decodable artwork, NSWorkspace width."
+echo "    Visual check still required: Finder icon, Dock while running, Cmd-Tab switcher."
+echo "    Use: scripts/probe-launchservices-icon.sh \"$APP\""
+echo ""
+echo "==> If Finder shows the correct icon but Dock does not (while app is open):"
 echo "  1. Quit PathAtlas"
 echo "  2. Remove PathAtlas from the Dock (if pinned)"
 echo "  3. Run: killall Dock"

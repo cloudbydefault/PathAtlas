@@ -343,6 +343,79 @@ actor SQLiteIndexDatabase {
         return rows
     }
 
+    func largestFiles(limit: Int = 25) throws -> [IndexedNodeRow] {
+        try open()
+        let sql = """
+        SELECT * FROM nodes
+        WHERE root_id = ? AND kind = ?
+        ORDER BY logical_size DESC, name COLLATE NOCASE ASC
+        LIMIT ?;
+        """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw IndexDatabaseError.prepareFailed(errorMessage)
+        }
+        defer { sqlite3_finalize(statement) }
+        SQLiteHelpers.bindText(statement, 1, rootID.uuidString)
+        sqlite3_bind_int(statement, 2, Int32(IndexedNodeKind.file.rawValue))
+        sqlite3_bind_int(statement, 3, Int32(limit))
+        return collectRows(from: statement)
+    }
+
+    func relativePathSamples(limit: Int = 60) throws -> [String] {
+        try open()
+        let sql = """
+        SELECT relative_path FROM nodes
+        WHERE root_id = ?
+        ORDER BY relative_path COLLATE NOCASE ASC
+        LIMIT ?;
+        """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw IndexDatabaseError.prepareFailed(errorMessage)
+        }
+        defer { sqlite3_finalize(statement) }
+        SQLiteHelpers.bindText(statement, 1, rootID.uuidString)
+        sqlite3_bind_int(statement, 2, Int32(limit))
+        var paths: [String] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            paths.append(SQLiteHelpers.stringColumn(statement, 0))
+        }
+        return paths
+    }
+
+    func largestApplicationPackages(limit: Int = 25) throws -> [LargestFolderRow] {
+        try open()
+        let sql = """
+        SELECT id, name, absolute_path, subtree_file_count, subtree_logical_size
+        FROM nodes
+        WHERE root_id = ? AND kind = ? AND name LIKE '%.app'
+        ORDER BY subtree_logical_size DESC
+        LIMIT ?;
+        """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw IndexDatabaseError.prepareFailed(errorMessage)
+        }
+        defer { sqlite3_finalize(statement) }
+        SQLiteHelpers.bindText(statement, 1, rootID.uuidString)
+        sqlite3_bind_int(statement, 2, Int32(IndexedNodeKind.package.rawValue))
+        sqlite3_bind_int(statement, 3, Int32(limit))
+
+        var rows: [LargestFolderRow] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            rows.append(LargestFolderRow(
+                id: sqlite3_column_int64(statement, 0),
+                rootID: rootID,
+                name: SQLiteHelpers.stringColumn(statement, 1),
+                absolutePath: SQLiteHelpers.stringColumn(statement, 2),
+                subtreeFileCount: Int(sqlite3_column_int(statement, 3)),
+                subtreeLogicalSize: sqlite3_column_int64(statement, 4)
+            ))
+        }
+        return rows
+    }
+
     func largestDirectories(limit: Int = 15) throws -> [LargestFolderRow] {
         try open()
         let sql = """
@@ -569,6 +642,41 @@ actor SQLiteIndexDatabase {
     }
 
     /// Streams indexed entries under `anchorNodeID` for directory comparison (metadata only).
+    func countComparisonSubtreeRecords(under anchorNodeID: Int64) throws -> Int {
+        try open()
+        let sql = """
+        WITH RECURSIVE subtree(id) AS (
+            SELECT ?
+            UNION ALL
+            SELECT n.id FROM nodes n
+            INNER JOIN subtree s ON n.parent_id = s.id
+            WHERE n.root_id = ?
+        )
+        SELECT COUNT(*) FROM nodes
+        WHERE root_id = ? AND id IN (SELECT id FROM subtree) AND id != ?;
+        """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw IndexDatabaseError.prepareFailed(errorMessage)
+        }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int64(statement, 1, anchorNodeID)
+        SQLiteHelpers.bindText(statement, 2, rootID.uuidString)
+        SQLiteHelpers.bindText(statement, 3, rootID.uuidString)
+        sqlite3_bind_int64(statement, 4, anchorNodeID)
+        guard sqlite3_step(statement) == SQLITE_ROW else { return 0 }
+        return Int(sqlite3_column_int(statement, 0))
+    }
+
+    func sampleComparisonSubtreeRecords(under anchorNodeID: Int64, limit: Int = 40) throws -> [ComparisonSubtreeRecord] {
+        var rows: [ComparisonSubtreeRecord] = []
+        try forEachComparisonSubtreeRecord(under: anchorNodeID) { record in
+            if rows.count >= limit { return }
+            rows.append(record)
+        }
+        return rows
+    }
+
     func forEachComparisonSubtreeRecord(
         under anchorNodeID: Int64,
         batchSize: Int = 512,
