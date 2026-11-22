@@ -1,26 +1,20 @@
 # PathAtlas Implementation Status
 
-## v0.9.0 (development — `feature/backup-studio-v0.9`)
+## v1.0.0 (personal preview — `main`)
 
 | Area | Status |
 |------|--------|
-| UX blueprint (`docs/UX_*.md`) + migration UX-F | Done |
-| Five-pillar shell (Home, Backup & Sync, Explorer, Storage, History) | Done |
-| Home dashboard (profiles, preview bridge, real volumes) | Done |
-| Backup & Sync UX-C wizard (profiles, volume trust, capacity) | Done |
-| Backup Studio engine (Copy Once / Incremental / Restore) | Done (unchanged on-disk format) |
-| `BackupCopyEngine`, path safety, atomic partial writes | Done |
-| Incremental manifests + catalog under `.pathatlas-backup-studio/` | Done |
-| SHA-256 optional verification | Done |
-| Resume journal + auto-resume on Start | Done |
-| `BackupRestoreService` + restore history UI | Done |
-| `BackupStudioTests` (isolated temp dirs) | Done |
-| Security-scoped bookmarks during long jobs | Partial — panel access only |
-| Extended attributes / resource forks | Best-effort; limitations documented |
-| Manual Phase 11 UAT on your machine | Pending |
-| GitHub release / tag for v0.9.0 | **Not published** (per guardrails) |
+| V1 five-pillar shell + docs (`docs/UX_*.md`, `PRODUCT_VISION_V1`) | Done |
+| GitHub prerelease **`v1.0.0-beta.1`** + DMG | Published (personal use) |
+| New application icon + Release pipeline | Done |
+| External-drive backup/restore acceptance UAT | **Pending** ([V1_EXTERNAL_ARCHIVE_UAT.md](docs/V1_EXTERNAL_ARCHIVE_UAT.md)) |
+| README hero screenshot (demo workspace) | Pending Accessibility/Screen Recording on capture host |
 
-## v0.8.0 (published beta)
+## v0.8.0 (published beta — unchanged)
+
+| Area | Status |
+|------|--------|
+| GitHub prerelease `v0.8.0-beta.1` | Published (legacy layout; not removed) |
 
 | Area | Status |
 |------|--------|

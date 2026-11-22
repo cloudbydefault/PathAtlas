@@ -71,17 +71,34 @@ echo "==> Icon diagnostics"
 /bin/bash "${ROOT}/scripts/diagnose-app-icon.sh" "$APP_RELEASE" || true
 
 echo "==> Code signing (Apple Development, hardened runtime)"
+SIGN_MODE="apple-development"
 SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ { print $2; exit }')"
 if [[ -z "$SIGN_IDENTITY" ]]; then
-  echo "ERROR: No Apple Development signing identity found in Keychain." >&2
-  security find-identity -v -p codesigning 2>/dev/null || true
-  exit 1
+  if [[ "${PATHATLAS_ADHOC_RELEASE:-0}" == "1" ]]; then
+    SIGN_MODE="ad-hoc"
+    SIGN_IDENTITY="-"
+    echo "WARN: No Apple Development identity — signing ad-hoc for personal local use (not notarized)."
+  else
+    echo "ERROR: No Apple Development signing identity found in Keychain." >&2
+    echo "       Set PATHATLAS_ADHOC_RELEASE=1 for ad-hoc personal builds, or install an Apple Development certificate." >&2
+    security find-identity -v -p codesigning 2>/dev/null || true
+    exit 1
+  fi
+else
+  echo "    Identity: ${SIGN_IDENTITY}"
 fi
-echo "    Identity: ${SIGN_IDENTITY}"
-codesign --force --deep --options runtime --timestamp=none \
-  --entitlements "${ROOT}/PathAtlas/PathAtlas.entitlements" \
-  --sign "$SIGN_IDENTITY" \
-  "$APP_RELEASE" >>"$SIGN_LOG" 2>&1
+if [[ "$SIGN_MODE" == "ad-hoc" ]]; then
+  codesign --force --deep --options runtime --timestamp=none \
+    --entitlements "${ROOT}/PathAtlas/PathAtlas.entitlements" \
+    --sign "-" \
+    "$APP_RELEASE" >>"$SIGN_LOG" 2>&1
+else
+  codesign --force --deep --options runtime --timestamp=none \
+    --entitlements "${ROOT}/PathAtlas/PathAtlas.entitlements" \
+    --sign "$SIGN_IDENTITY" \
+    "$APP_RELEASE" >>"$SIGN_LOG" 2>&1
+fi
+export PATHATLAS_SIGN_MODE="$SIGN_MODE"
 
 echo "==> Code signature verification"
 if ! codesign --verify --deep --strict --verbose=2 "$APP_RELEASE" >>"$SIGN_LOG" 2>&1; then
@@ -94,6 +111,7 @@ grep -E 'Authority=|TeamIdentifier=|flags=' "$SIGN_LOG" || cat "$SIGN_LOG"
 echo ""
 echo "SUCCESS: Release build ready"
 echo "  Version:     ${MARKETING_VERSION} (${BUILD_NUMBER}) ${RELEASE_LABEL}"
+echo "  Sign mode:   ${SIGN_MODE:-apple-development}"
 echo "  App bundle:  ${APP_RELEASE}"
 echo "  Build log:   ${BUILD_LOG}"
 echo "  Sign log:    ${SIGN_LOG}"

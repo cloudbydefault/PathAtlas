@@ -1,16 +1,26 @@
 # Changelog
 
-## 0.9.0 — development (branch `feature/backup-studio-v0.9`)
+## 1.0.0 — 2025-11-22 (Beta 1)
 
 ### Added
-- **Backup Studio** — Copy Once, versioned incremental backup, and restore from backup history ([docs/BACKUP_STUDIO.md](docs/BACKUP_STUDIO.md)).
-- Managed backup metadata under `{destination}/.pathatlas-backup-studio/` with catalog, per-version manifests, payload store, and resume journal.
-- Optional SHA-256 content verification; restore with conflict policy and content-ref resolution across versions.
-- `BackupStudioTests` suite (path safety, copy, incremental two-version UAT scenario, resume, corrupt manifest).
+- **V1 product redesign** — Home, Backup & Sync, Explorer, Storage, and History & Reports primary navigation ([docs/PRODUCT_VISION_V1.md](docs/PRODUCT_VISION_V1.md)).
+- **Backup Studio** workflows integrated in Backup & Sync — preview, copy once, archive-preserving incremental versions, verification, restore ([docs/BACKUP_STUDIO.md](docs/BACKUP_STUDIO.md)).
+- Standard macOS user folder discovery; My Folders sections; streaming complete inventory export; redesigned Explorer and Storage manager UIs.
+- New application icon pipeline and runtime Dock registration ([docs/RELEASE.md](docs/RELEASE.md)).
+- Private GitHub prerelease **`v1.0.0-beta.1`** with universal DMG ([docs/beta/RELEASE_NOTES_v1.0.0-beta.1.md](docs/beta/RELEASE_NOTES_v1.0.0-beta.1.md)).
 
 ### Notes
-- Not released on GitHub; `MARKETING_VERSION` 0.9.0 on the feature branch only.
-- v0.8.0-beta.1 tag and production Application Support paths unchanged.
+- Personal preview — external-drive backup/restore acceptance not fully verified on real volumes ([docs/V1_EXTERNAL_ARCHIVE_UAT.md](docs/V1_EXTERNAL_ARCHIVE_UAT.md)).
+- **`v0.8.0-beta.1`** prerelease, tag, and DMG remain unchanged for users who need the legacy layout.
+
+## 0.9.0 — development (merged to `main`)
+
+### Added
+- Backup Studio domain and services (incremental archive metadata, manifests, restore).
+- Large automated test expansion (backup, storage, explorer UX, streaming export).
+
+### Notes
+- Development track only; superseded by **1.0.0 Beta 1** on `main`.
 
 ## 0.8.0 — 2025-10-23 (Beta 1)
 

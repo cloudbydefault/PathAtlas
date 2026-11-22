@@ -8,7 +8,8 @@ Authorized testers with access to **cloudbydefault/PathAtlas** can download beta
 
 | Tag | Notes |
 |-----|--------|
-| `v0.8.0-beta.1` | [Release notes](../docs/beta/RELEASE_NOTES_v0.8.0-beta.1.md), [install](../docs/beta/INSTALL.md) |
+| `v1.0.0-beta.1` | **Current V1 personal preview** — [release notes](../docs/beta/RELEASE_NOTES_v1.0.0-beta.1.md) |
+| `v0.8.0-beta.1` | Legacy layout beta — [release notes](../docs/beta/RELEASE_NOTES_v0.8.0-beta.1.md), [install](../docs/beta/INSTALL.md) (unchanged) |
 
 Upload flow (maintainers): build/package locally, verify checksum, then attach the same DMG + `.sha256` to the GitHub prerelease. Do not rebuild unnecessarily when republishing an existing verified binary.
 
@@ -20,7 +21,7 @@ Expected SHA-256 for `PathAtlas-0.8.0-beta.1-macOS-universal.dmg`:
 
 - Xcode 16+ with macOS 15 SDK
 - `xcodegen` on `PATH`
-- Apple Development certificate in Keychain for **Release** install (`build-release.sh` signs manually after the unsigned Release compile). Override team with `PATHATLAS_DEVELOPMENT_TEAM`.
+- Apple Development certificate in Keychain for **Release** install (`build-release.sh` signs manually after the unsigned Release compile). Override team with `PATHATLAS_DEVELOPMENT_TEAM`. If no development identity is available, set `PATHATLAS_ADHOC_RELEASE=1` for **ad-hoc** personal builds (not notarized, not for redistribution).
 - Debug/unit tests use `CODE_SIGNING_ALLOWED=NO` in `run-latest.sh` so tests do not require a “Mac Development” certificate.
 
 ## Version
@@ -44,8 +45,8 @@ Release label for filenames: `PATHATLAS_RELEASE_LABEL=rc1` (default in scripts).
 # 3. Install to ~/Applications/PathAtlas.app
 ./scripts/install-release.sh
 
-# 4. DMG for archive / manual copy
-./scripts/package-dmg.sh
+# 4. DMG for archive / manual copy (V1 beta filename)
+PATHATLAS_RELEASE_LABEL=beta.1 ./scripts/package-v1-beta-dmg.sh
 ```
 
 Development builds remain:
