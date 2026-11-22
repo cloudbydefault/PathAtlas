@@ -1,16 +1,21 @@
 # Changelog
 
-## Unreleased (PR #5 — export fix branch)
+## 1.0.0 — 2025-11-22 (Beta 2)
 
 ### Changed
-- **Explorer → Export Inventory:** In-app setup sheet first, then native Save panel after explicit “Choose save location…” (no menu-modal `runModal`).
-- **Explorer:** Removed Intelligence analysis, Deep Scan, and “Understand This Folder” from the product UI; inspector shows metadata only.
+- **Explorer → Export Inventory:** In-app setup sheet, then native Save panel after “Choose save location…”
+- **Explorer:** Intelligence / Deep Scan / “Understand This Folder” removed from the product UI; inspector shows metadata only.
 - Reports UI no longer offers the Intelligence report type or AI/Deep Scan privacy toggles.
+- README home screenshot on GitHub (`screenshots/01-v1-home.png`).
 
 ### Fixed
+- Explorer Save dialog and export progress for large inventories (streaming CSV/JSON, cancel, completion feedback).
+- Large export startup: no duplicate recursive subtree counts; depth-first index streaming.
 - Inspector no longer shows perpetual “Analyzing…” after index complete.
-- Inventory export no longer starts background intelligence work before save.
-- Large inventory export startup: avoid duplicate recursive subtree `COUNT`s; stream via `parent_id` depth-first walk (no full-tree `ORDER BY` before first row); reuse setup-sheet total; show progress immediately.
+
+### Notes
+- Manual validation: ~148k-file PythonBench inventory export (CSV + JSON).
+- **`v1.0.0-beta.1`** prerelease unchanged.
 
 ## 1.0.0 — 2025-11-22 (Beta 1)
 

@@ -104,7 +104,14 @@ final class ExplorerUXCTests: XCTestCase {
         try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: rootURL.appendingPathComponent("a.txt").path, contents: Data("a".utf8))
         model.addURLsFromOpenPanel([rootURL])
-        try await Task.sleep(for: .milliseconds(800))
+        let deadline = ContinuousClock.now + .seconds(5)
+        while model.roots.first?.resolvedPath == nil {
+            if ContinuousClock.now >= deadline {
+                XCTFail("root never gained resolvedPath")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
 
         guard let rootID = model.roots.first?.id else {
             XCTFail("missing root")

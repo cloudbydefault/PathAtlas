@@ -206,6 +206,64 @@ final class StreamingInventoryExportTests: XCTestCase {
         XCTAssertEqual(stats.entriesWithDigest, 1)
     }
 
+    func testSubtreeCountLikePatternEscapesWildcardsInFolderNames() async throws {
+        let rootID = UUID()
+        let temp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PathAtlasLikeEscape-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let database = SQLiteIndexDatabase(dbURL: temp.appendingPathComponent("index.sqlite"), rootID: rootID)
+        let rootPath = temp.appendingPathComponent("Root", isDirectory: true).path
+        let rootNodeID = try await database.insertNode(
+            parentID: nil,
+            name: "Root",
+            relativePath: "",
+            absolutePath: rootPath,
+            kind: .directory,
+            fileExtension: nil,
+            logicalSize: 0,
+            allocatedSize: 0,
+            modificationDate: Date()
+        )
+        let anchorName = "100%_wild"
+        let anchorPath = "\(rootPath)/\(anchorName)"
+        let anchorNodeID = try await database.insertNode(
+            parentID: rootNodeID,
+            name: anchorName,
+            relativePath: anchorName,
+            absolutePath: anchorPath,
+            kind: .directory,
+            fileExtension: nil,
+            logicalSize: 0,
+            allocatedSize: 0,
+            modificationDate: Date()
+        )
+        _ = try await database.insertNode(
+            parentID: anchorNodeID,
+            name: "inside.txt",
+            relativePath: "\(anchorName)/inside.txt",
+            absolutePath: "\(anchorPath)/inside.txt",
+            kind: .file,
+            fileExtension: "txt",
+            logicalSize: 1,
+            allocatedSize: 1,
+            modificationDate: Date()
+        )
+        _ = try await database.insertNode(
+            parentID: rootNodeID,
+            name: "100X_stuff",
+            relativePath: "100X_stuff",
+            absolutePath: "\(rootPath)/100X_stuff",
+            kind: .directory,
+            fileExtension: nil,
+            logicalSize: 0,
+            allocatedSize: 0,
+            modificationDate: Date()
+        )
+        let count = try await database.countComparisonSubtreeRecords(under: anchorNodeID)
+        XCTAssertEqual(count, 1, "LIKE pattern must not treat % or _ in folder names as wildcards")
+    }
+
     func testFastSubtreeCountUsesIndexedQuery() async throws {
         let fileCount = 500
         let fixture = try await buildLargeFixture(fileCount: fileCount)
