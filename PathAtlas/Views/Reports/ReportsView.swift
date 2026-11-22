@@ -61,7 +61,7 @@ struct ReportsView: View {
             GridRow {
                 Text("Report type").font(PathAtlasDesign.Typography.sectionLabel)
                 Picker("Report type", selection: $category) {
-                    ForEach(ReportCategory.allCases) { type in
+                    ForEach(ReportCategory.allCases.filter { $0 != .intelligence }) { type in
                         Text(type.displayName).tag(type)
                     }
                 }
@@ -115,8 +115,6 @@ struct ReportsView: View {
                     .font(PathAtlasDesign.Typography.headline)
                 Toggle("Include absolute filesystem paths", isOn: $privacy.includeAbsolutePaths)
                 Toggle("Include hidden files in inventory", isOn: $privacy.includeHiddenFiles)
-                Toggle("Include Deep Scan excerpts", isOn: $privacy.includeExtractedExcerpts)
-                Toggle("Include AI explanation (current session only)", isOn: $privacy.includeAIExplanations)
                 Text("Root-relative paths are used by default. Reports stay on this Mac unless you save them elsewhere.")
                     .font(PathAtlasDesign.Typography.caption)
                     .foregroundStyle(.secondary)
@@ -206,21 +204,21 @@ struct ReportsView: View {
     }
 
     private func presentSavePanel() {
-        let panel = NSSavePanel()
-        panel.canCreateDirectories = true
-        panel.nameFieldStringValue = defaultFilename
-        panel.allowedContentTypes = [exportContentType]
-        panel.begin { response in
-            guard response == .OK, let url = panel.url else { return }
-            Task {
-                await workspaceModel.exportReport(
-                    to: url,
-                    category: category,
-                    format: format,
-                    sections: sections,
-                    privacy: privacy
-                )
-            }
+        let config = ReportSavePanelConfiguration(
+            defaultFilename: defaultFilename,
+            allowedContentType: exportContentType,
+            title: "Export Report",
+            message: "Choose where to save the report."
+        )
+        Task {
+            guard let url = await ReportSavePanelService.presentSavePanel(config) else { return }
+            await workspaceModel.exportReport(
+                to: url,
+                category: category,
+                format: format,
+                sections: sections,
+                privacy: privacy
+            )
         }
     }
 

@@ -22,11 +22,11 @@ Standard Mac folders (Desktop, Documents, Downloads, Pictures, Movies and Music)
 
 ![PathAtlas V1 — Home dashboard with My Folders and quick actions](screenshots/01-v1-home.png)
 
-*Actual PathAtlas v1.0.0-beta.1 macOS screenshot supplied by the app owner. The Home screen shows folder shortcuts and quick actions; no personal file inventory is displayed.*
+Approved V1 Home screenshot (fictional demo workspace only — no personal paths or file inventories).
 
 ## Requirements & local development
 
-macOS 15+, Xcode 16+, Swift 6, xcodegen. Apple on-device AI features are optional and hardware/system dependent.
+macOS 15+, Xcode 16+, Swift 6, xcodegen. **Intelligence / on-device AI folder analysis has been removed** from the Explorer product surface (next beta); indexing, export, backup, and reports remain.
 
 ~~~bash
 cd PathAtlas

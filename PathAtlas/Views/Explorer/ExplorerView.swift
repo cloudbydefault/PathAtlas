@@ -4,8 +4,6 @@ struct ExplorerView: View {
     @Environment(WorkspaceModel.self) private var workspaceModel
     @State private var breadcrumbChain: [IndexedNodeRow] = []
     @State private var folderSummary: ExplorerFolderSummary?
-    @State private var showUnderstandSheet = false
-
     var body: some View {
         if workspaceModel.roots.isEmpty {
             ExplorerLandingView()
@@ -107,10 +105,7 @@ struct ExplorerView: View {
                 .background(PathAtlasDesign.Colors.toolbarFill.opacity(0.6))
             }
 
-            ExplorerActionBar(
-                rootID: activeRootID,
-                showUnderstandSheet: $showUnderstandSheet
-            )
+            ExplorerActionBar(rootID: activeRootID)
 
             if let folderSummary, folderSummary.rootID == activeRootID {
                 ExplorerFolderSummaryView(summary: folderSummary)
@@ -142,9 +137,15 @@ struct ExplorerView: View {
         }
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
         .background(PAContentBackground())
-        .sheet(isPresented: $showUnderstandSheet) {
-            if let rootID = workspaceModel.explorerRootID {
-                ExplorerUnderstandSheet(rootID: rootID)
+        .sheet(isPresented: $workspaceModel.explorerInventoryExport.isSetupSheetPresented) {
+            ExplorerInventoryExportSetupSheet()
+        }
+        .sheet(isPresented: $workspaceModel.explorerInventoryExport.isProgressSheetPresented) {
+            ExplorerInventoryExportSheet()
+        }
+        .onChange(of: workspaceModel.explorerInventoryExport.isSetupSheetPresented) { _, isPresented in
+            if !isPresented {
+                workspaceModel.handleExplorerExportSetupDismissed()
             }
         }
         .task(id: summaryRefreshKey) {

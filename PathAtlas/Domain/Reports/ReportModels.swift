@@ -101,7 +101,7 @@ enum ReportSection: String, CaseIterable, Identifiable, Codable, Sendable {
     static func defaults(for category: ReportCategory) -> Set<ReportSection> {
         switch category {
         case .folderOverview:
-            return [.provenance, .summaryStatistics, .extensionBreakdown, .largestItems, .hierarchySummary, .structuralIntelligence]
+            return [.provenance, .summaryStatistics, .extensionBreakdown, .largestItems, .hierarchySummary]
         case .detailedInventory:
             return [.provenance, .inventoryRows]
         case .intelligence:

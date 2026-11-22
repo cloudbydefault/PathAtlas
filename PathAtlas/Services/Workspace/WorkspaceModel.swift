@@ -1,5 +1,7 @@
+import AppKit
 import Foundation
 import Observation
+import UniformTypeIdentifiers
 import os
 
 @MainActor
@@ -49,6 +51,7 @@ final class WorkspaceModel {
     private(set) var timelineSnapshotPhase: TimelineSnapshotPhase = .idle
     private(set) var reportExportPhase: ReportExportPhase = .idle
     private(set) var reportPreview: ReportPreviewModel?
+    var explorerInventoryExport = ExplorerInventoryExportUIState()
     var backupStudio = BackupStudioModel()
 
     private let persistence = WorkspacePersistence()
@@ -66,6 +69,7 @@ final class WorkspaceModel {
     private var comparisonTask: Task<Void, Never>?
     private var timelineCompareTask: Task<Void, Never>?
     private var reportExportTask: Task<Void, Never>?
+    private var explorerInventoryExportTask: Task<Void, Never>?
     private let reportGenerator = ReportGenerator()
     private var userInitiatedRescanRootIDs = Set<UUID>()
     private var intelligenceTargetNodeID: Int64?
@@ -76,6 +80,7 @@ final class WorkspaceModel {
 
     init() {
         refreshStandardUserFolders()
+        cancelIntelligenceWork()
         Task { await loadPersistedWorkspace() }
     }
 
@@ -450,7 +455,7 @@ final class WorkspaceModel {
             explorer.pendingOutlineReveal = ExplorerNavigationTarget(rootID: node.rootID, nodeID: node.id)
         }
         persistExplorerSelection()
-        refreshFolderIntelligenceAnalysis()
+        cancelIntelligenceWork()
         applyInspectorPolicy()
     }
 
@@ -540,105 +545,31 @@ final class WorkspaceModel {
         return nil
     }
 
+    /// Intelligence was removed from the product; ensure no background analysis runs.
     func refreshFolderIntelligenceAnalysis(forceRefresh: Bool = false) {
+        _ = forceRefresh
+        cancelIntelligenceWork()
+    }
+
+    func cancelIntelligenceWork() {
         intelligenceTask?.cancel()
-
-        guard let target = folderIntelligenceAnalysisTarget else {
-            folderIntelligencePhase = roots.isEmpty ? .noSelection : .noSelection
-            folderIntelligenceReport = nil
-            resetDeepScanIfTargetChanged(rootID: nil, nodeID: nil)
-            return
-        }
-
-        resetDeepScanIfTargetChanged(rootID: target.rootID, nodeID: target.nodeID)
-
-        guard let root = roots.first(where: { $0.id == target.rootID }) else {
-            folderIntelligencePhase = .folderUnavailable
-            return
-        }
-
-        if root.availability != .available {
-            folderIntelligencePhase = .folderUnavailable
-            return
-        }
-
-        if !indexReadyRootIDs.contains(target.rootID) {
-            folderIntelligencePhase = .indexNotReady
-            return
-        }
-
-        folderIntelligencePhase = .analyzing
-        let rootID = target.rootID
-        let nodeID = target.nodeID
-
-        intelligenceTask = Task { [weak self] in
-            guard let self else { return }
-            do {
-                let db = try await indexStore.database(for: rootID)
-                await loadDeepScanCacheIfAvailable(rootID: rootID, nodeID: nodeID, database: db)
-                let report = try await FolderIntelligenceService.shared.analyze(
-                    rootID: rootID,
-                    nodeID: nodeID,
-                    database: db,
-                    forceRefresh: forceRefresh
-                )
-                guard !Task.isCancelled else { return }
-                applyIntelligenceReport(report)
-            } catch is CancellationError {
-                return
-            } catch FolderIntelligenceServiceError.nodeNotFound {
-                folderIntelligencePhase = .folderUnavailable
-            } catch {
-                folderIntelligencePhase = .failed(message: error.localizedDescription)
-            }
-        }
+        intelligenceTask = nil
+        deepScanTask?.cancel()
+        deepScanTask = nil
+        aiExplainTask?.cancel()
+        aiExplainTask = nil
+        folderIntelligencePhase = .idle
+        folderIntelligenceReport = nil
+        deepScanPhase = .idle
+        deepScanReport = nil
+        aiExplainPhase = .idle
+        aiExplanation = nil
+        aiAnswer = nil
     }
 
     func startDeepScan(enableOCR: Bool) {
-        deepScanTask?.cancel()
-        guard let target = folderIntelligenceAnalysisTarget else { return }
-        guard indexReadyRootIDs.contains(target.rootID) else { return }
-        guard let root = roots.first(where: { $0.id == target.rootID }), root.availability == .available else { return }
-
-        let options = DeepScanOptions(enableOCR: enableOCR)
-        deepScanPhase = .running(DeepScanProgress())
-        let rootID = target.rootID
-        let nodeID = target.nodeID
-
-        deepScanTask = Task { [weak self] in
-            guard let self else { return }
-            do {
-                let db = try await indexStore.database(for: rootID)
-                let report = try await DeepScanService.shared.runDeepScan(
-                    rootID: rootID,
-                    folderNodeID: nodeID,
-                    database: db,
-                    options: options
-                ) { progress in
-                    Task { @MainActor in
-                        self.deepScanPhase = .running(progress)
-                    }
-                }
-                guard !Task.isCancelled else {
-                    deepScanPhase = .cancelled
-                    return
-                }
-                deepScanReport = report
-                deepScanPhase = report.wasCancelled ? .cancelled : .completed
-                if let quick = try? await FolderIntelligenceService.shared.analyze(
-                    rootID: rootID,
-                    nodeID: nodeID,
-                    database: db,
-                    forceRefresh: false
-                ) {
-                    applyIntelligenceReport(quick)
-                }
-            } catch is CancellationError {
-                deepScanPhase = .cancelled
-            } catch {
-                deepScanPhase = .failed(message: error.localizedDescription)
-            }
-        }
+        _ = enableOCR
+        cancelIntelligenceWork()
     }
 
     func cancelDeepScan() {
@@ -650,13 +581,7 @@ final class WorkspaceModel {
     }
 
     func clearDeepScanResults() {
-        guard let target = folderIntelligenceAnalysisTarget else { return }
-        deepScanReport = nil
-        deepScanPhase = .idle
-        Task {
-            try? await DeepScanService.shared.clearCachedScan(rootID: target.rootID, folderNodeID: target.nodeID)
-            refreshFolderIntelligenceAnalysis(forceRefresh: false)
-        }
+        cancelIntelligenceWork()
     }
 
     private func applyIntelligenceReport(_ quick: FolderIntelligenceReport) {
@@ -728,56 +653,13 @@ final class WorkspaceModel {
     }
 
     func refreshAIModelAvailability() {
-        Task {
-            let state = await OnDeviceAIService.shared.checkAvailability()
-            aiAvailability = state
-        }
+        aiAvailability = .unavailable(reason: "Intelligence features are not available in this version.")
     }
 
-    func generateAIExplanation() {
-        aiExplainTask?.cancel()
-        guard let quick = folderIntelligenceReport else { return }
-        aiExplainPhase = .preparingEvidence
-        let deep = deepScanReport
-        let contextKey = aiContextTargetKey
-        aiExplainTask = Task { [weak self] in
-            guard let self else { return }
-            do {
-                aiExplainPhase = .generating
-                let result = try await OnDeviceAIService.shared.explain(quick: quick, deep: deep)
-                guard !Task.isCancelled, contextKey == self.currentAIContextKey() else { return }
-                aiExplanation = result
-                aiContextKey = contextKey
-                aiExplainPhase = .complete
-            } catch is CancellationError {
-                aiExplainPhase = .cancelled
-            } catch {
-                aiExplainPhase = .failed(message: error.localizedDescription)
-            }
-        }
-    }
+    func generateAIExplanation() {}
 
     func askAIQuestion(_ question: String) {
-        aiAskTask?.cancel()
-        guard let quick = folderIntelligenceReport else { return }
-        let contextKey = aiContextTargetKey
-        aiAskPhase = .preparingEvidence
-        let deep = deepScanReport
-        aiAskTask = Task { [weak self] in
-            guard let self else { return }
-            do {
-                aiAskPhase = .generating
-                let result = try await OnDeviceAIService.shared.ask(question: question, quick: quick, deep: deep)
-                guard !Task.isCancelled, contextKey == self.currentAIContextKey() else { return }
-                aiAnswer = result
-                aiContextKey = contextKey
-                aiAskPhase = .complete
-            } catch is CancellationError {
-                aiAskPhase = .cancelled
-            } catch {
-                aiAskPhase = .failed(message: error.localizedDescription)
-            }
-        }
+        _ = question
     }
 
     func cancelAIExplanation() {
@@ -1303,26 +1185,27 @@ final class WorkspaceModel {
         explorer.extensionFilter = nil
     }
 
-    func copyExplorerSummaryToClipboard(rootID: UUID) async {
-        guard let summary = await loadExplorerFolderSummary(rootID: rootID) else { return }
+    @discardableResult
+    func copyExplorerSummaryToClipboard(rootID: UUID) async -> CopySummaryOutcome {
+        guard let summary = await loadExplorerFolderSummary(rootID: rootID) else {
+            return .unavailable
+        }
         do {
             let db = try await indexStore.database(for: rootID)
             let samples = try await db.relativePathSamples()
-            let purpose: String?
-            if let target = folderIntelligenceAnalysisTarget, target.rootID == rootID {
-                purpose = folderIntelligenceReport?.inferredPurpose
-            } else {
-                purpose = nil
-            }
             let result = ExplorerClipboardSummaryBuilder.build(
                 summary: summary,
                 pathSamples: samples,
-                intelligencePurpose: purpose,
+                intelligencePurpose: nil,
                 includeAbsolutePaths: false
             )
-            ClipboardService.copyText(result.text)
+            guard ClipboardService.copyText(result.text) else {
+                return .failed("Could not write to the clipboard.")
+            }
+            return .copied
         } catch {
             logger.error("Copy summary failed: \(error.localizedDescription, privacy: .public)")
+            return .failed(error.localizedDescription)
         }
     }
 
@@ -1878,6 +1761,300 @@ final class WorkspaceModel {
         }
     }
 
+    func cancelExplorerInventoryExport() {
+        explorerInventoryExportTask?.cancel()
+        explorerInventoryExportTask = nil
+        reportExportTask?.cancel()
+        if case .exporting = explorerInventoryExport.phase {
+            explorerInventoryExport.phase = .cancelled
+        }
+    }
+
+    func presentExplorerInventoryExportSetup(rootID: UUID) {
+        explorerInventoryExport.openSetup(for: rootID)
+        logger.info("Explorer export setup sheet presented for root \(rootID.uuidString, privacy: .public)")
+    }
+
+    func refreshExplorerExportSetupStats() async {
+        guard let rootID = explorerInventoryExport.activeRootID else { return }
+        explorerInventoryExport.isLoadingIndexedCount = true
+        explorerInventoryExport.setupError = nil
+        defer { explorerInventoryExport.isLoadingIndexedCount = false }
+
+        guard indexReadyRootIDs.contains(rootID) else {
+            explorerInventoryExport.setupError = ReportError.indexNotReady.localizedDescription
+            return
+        }
+        guard let anchorID = await exportAnchorNodeID(rootID: rootID) else {
+            explorerInventoryExport.setupError = "Could not resolve export scope in the index."
+            return
+        }
+        do {
+            let db = try await indexStore.database(for: rootID)
+            let count = try await db.countComparisonSubtreeRecords(under: anchorID)
+            explorerInventoryExport.indexedItemCount = count
+            explorerInventoryExport.exportAnchorNodeID = anchorID
+        } catch {
+            explorerInventoryExport.setupError = error.localizedDescription
+        }
+    }
+
+    func handleExplorerExportSetupDismissed() {
+        guard explorerInventoryExport.pendingNativeSavePanel else { return }
+        explorerInventoryExport.pendingNativeSavePanel = false
+        explorerInventoryExportTask?.cancel()
+        explorerInventoryExportTask = Task { [weak self] in
+            await self?.presentNativeSavePanelForPendingExport()
+        }
+    }
+
+    @MainActor
+    private func presentNativeSavePanelForPendingExport() async {
+        guard let rootID = explorerInventoryExport.activeRootID else { return }
+        let format = explorerInventoryExport.selectedFormat
+        let rootName = roots.first(where: { $0.id == rootID })?
+            .record.displayName.replacingOccurrences(of: " ", with: "-") ?? "PathAtlas"
+        let config = ReportSavePanelConfiguration(
+            defaultFilename: "\(rootName)-inventory.\(format.fileExtension)",
+            allowedContentType: inventoryContentType(for: format),
+            title: "Export Inventory",
+            message: "Choose where to save the \(format.displayName) inventory."
+        )
+
+        if NSApp.keyWindow == nil && NSApp.mainWindow == nil && NSApp.windows.first(where: { $0.isVisible }) == nil {
+            let message = "Could not show the save dialog. Activate the PathAtlas window and try again."
+            logger.error("\(message, privacy: .public)")
+            explorerInventoryExport.savePanelError = message
+            explorerInventoryExport.isSetupSheetPresented = true
+            return
+        }
+
+        logger.info("Presenting native save panel for explorer inventory export")
+        guard let destinationURL = await ReportSavePanelService.presentSavePanel(config) else {
+            logger.info("Explorer inventory save panel cancelled")
+            explorerInventoryExport.isSetupSheetPresented = true
+            return
+        }
+
+        explorerInventoryExport.beginProgressExport()
+        await runExplorerInventoryExport(to: destinationURL, rootID: rootID, format: format)
+    }
+
+    func runExplorerInventoryExport(to destinationURL: URL, rootID: UUID, format: ReportFormat) async {
+        guard indexReadyRootIDs.contains(rootID) else {
+            explorerInventoryExport.phase = .failed(message: ReportError.indexNotReady.localizedDescription ?? "Index not ready.")
+            return
+        }
+        guard let rootNodeID = await exportAnchorNodeID(rootID: rootID) else {
+            explorerInventoryExport.phase = .failed(message: "Could not resolve the indexed root for export.")
+            return
+        }
+
+        var privacy = ReportPrivacyOptions()
+        privacy.includeAbsolutePaths = false
+        privacy.includeDetailedInventoryRows = true
+        privacy.includeHiddenFiles = explorerInventoryExport.includeHiddenEntries
+
+        do {
+            let success = try await performExplorerStreamingInventoryExport(
+                destinationURL: destinationURL,
+                rootID: rootID,
+                rootNodeID: rootNodeID,
+                format: format,
+                privacy: privacy
+            )
+            explorerInventoryExport.phase = .succeeded(success)
+        } catch is CancellationError {
+            explorerInventoryExport.phase = .cancelled
+        } catch {
+            explorerInventoryExport.phase = .failed(message: error.localizedDescription)
+        }
+        explorerInventoryExportTask = nil
+    }
+
+    private func exportAnchorNodeID(rootID: UUID) async -> Int64? {
+        switch explorerInventoryExport.exportScope {
+        case .entireRoot:
+            return await rootIndexNodeID(for: rootID)
+        case .selectedFolder:
+            if let node = selectedIndexedNode, node.rootID == rootID, node.kind != .file {
+                return node.id
+            }
+            if let node = selectedIndexedNode, node.rootID == rootID, let parentID = node.parentID {
+                return parentID
+            }
+            return await rootIndexNodeID(for: rootID)
+        }
+    }
+
+    private func performExplorerStreamingInventoryExport(
+        destinationURL: URL,
+        rootID: UUID,
+        rootNodeID: Int64,
+        format: ReportFormat,
+        privacy: ReportPrivacyOptions
+    ) async throws -> InventoryExportSuccessInfo {
+        let context = try await inventoryExportContext(rootID: rootID, anchorNodeID: rootNodeID)
+        let request = inventoryExportRequest(
+            rootID: rootID,
+            anchorNodeID: rootNodeID,
+            format: format,
+            privacy: privacy
+        )
+        let provider = ReportDataProvider()
+        let provenance = provider.buildProvenance(
+            request: request,
+            rootDisplayName: context.rootDisplayName,
+            scopeRelativePath: context.scopeRelativePath,
+            indexBuildToken: context.indexBuildToken,
+            scanTimestamp: context.scanTimestamp,
+            indexIsComplete: context.indexIsComplete,
+            scanPhaseSummary: context.scanPhaseSummary
+        )
+
+        let cachedTotal: Int? = {
+            if explorerInventoryExport.exportAnchorNodeID == rootNodeID {
+                return explorerInventoryExport.indexedItemCount
+            }
+            return nil
+        }()
+        let indexedScopeCount: Int
+        if let cachedTotal {
+            indexedScopeCount = cachedTotal
+        } else {
+            indexedScopeCount = try await context.database.countComparisonSubtreeRecords(under: rootNodeID)
+        }
+        let cancelCheck: @Sendable () -> Bool = { Task.isCancelled }
+
+        let progress: StreamingInventoryProgressHandler = { [weak self] fraction, processed, total, status in
+            Task { @MainActor in
+                guard let self else { return }
+                self.explorerInventoryExport.phase = .exporting(
+                    progress: fraction,
+                    processed: processed,
+                    total: total,
+                    status: status
+                )
+            }
+        }
+
+        explorerInventoryExport.phase = .exporting(
+            progress: 0,
+            processed: 0,
+            total: indexedScopeCount,
+            status: "Preparing stream…"
+        )
+
+        let streamResult: StreamingInventoryExportResult
+        switch format {
+        case .csv:
+            streamResult = try await ReportStreamingInventoryExporter.exportCSV(
+                database: context.database,
+                anchorNodeID: rootNodeID,
+                provenance: provenance,
+                privacy: privacy,
+                destinationURL: destinationURL,
+                indexIsComplete: context.indexIsComplete,
+                totalEstimate: indexedScopeCount,
+                isCancelled: cancelCheck,
+                progress: progress
+            )
+        case .json:
+            streamResult = try await ReportStreamingInventoryExporter.exportJSON(
+                database: context.database,
+                anchorNodeID: rootNodeID,
+                provenance: provenance,
+                privacy: privacy,
+                destinationURL: destinationURL,
+                indexIsComplete: context.indexIsComplete,
+                totalEstimate: indexedScopeCount,
+                isCancelled: cancelCheck,
+                progress: progress
+            )
+        default:
+            throw ReportError.unsupportedFormat
+        }
+
+        guard FileManager.default.fileExists(atPath: destinationURL.path) else {
+            throw ReportError.writeFailed("Export file was not written.")
+        }
+        let attrs = try FileManager.default.attributesOfItem(atPath: destinationURL.path)
+        let bytes = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+        guard bytes > 0 else {
+            throw ReportError.writeFailed("Export file is empty.")
+        }
+
+        var warnings = streamResult.warnings
+        let excludedHidden = max(0, indexedScopeCount - streamResult.totalRows)
+        if excludedHidden > 0 {
+            warnings.append("\(excludedHidden.formatted()) hidden entries were omitted (enable hidden files in report privacy to include them).")
+        }
+        if streamResult.totalRows != indexedScopeCount && privacy.includeHiddenFiles {
+            warnings.append("Exported \(streamResult.totalRows.formatted()) entries; index subtree count is \(indexedScopeCount.formatted()).")
+        }
+
+        return InventoryExportSuccessInfo(
+            fileURL: destinationURL,
+            entryCount: streamResult.totalRows,
+            indexedScopeCount: indexedScopeCount,
+            excludedHiddenCount: excludedHidden,
+            fileByteCount: bytes,
+            format: format,
+            rootDisplayName: context.rootDisplayName,
+            warnings: warnings
+        )
+    }
+
+    private func inventoryContentType(for format: ReportFormat) -> UTType {
+        switch format {
+        case .html: .html
+        case .pdf: .pdf
+        case .markdown: .plainText
+        case .csv: .commaSeparatedText
+        case .json: .json
+        }
+    }
+
+    private func inventoryExportRequest(
+        rootID: UUID,
+        anchorNodeID: Int64,
+        format: ReportFormat,
+        privacy: ReportPrivacyOptions
+    ) -> ReportExportRequest {
+        ReportExportRequest(
+            category: .detailedInventory,
+            format: format,
+            rootID: rootID,
+            anchorNodeID: anchorNodeID,
+            sections: [.inventoryRows, .provenance],
+            privacy: privacy,
+            comparisonResult: nil,
+            intelligenceReport: nil,
+            deepScanReport: nil,
+            aiExplanation: nil
+        )
+    }
+
+    private func inventoryExportContext(rootID: UUID, anchorNodeID: Int64) async throws -> ReportContext {
+        let db = try await indexStore.database(for: rootID)
+        guard let root = roots.first(where: { $0.id == rootID }) else {
+            throw ReportError.indexNotReady
+        }
+        let node = try await db.node(id: anchorNodeID)
+        let scopePath = node?.relativePath ?? ""
+        let complete = root.scanPhase == .completed
+        return ReportContext(
+            database: db,
+            rootDisplayName: root.record.displayName,
+            scopeRelativePath: scopePath,
+            indexBuildToken: try await db.indexBuildToken(),
+            scanTimestamp: root.inventory.scannedAt,
+            indexIsComplete: complete,
+            scanPhaseSummary: complete ? "Complete" : root.scanPhase.displayName,
+            intelligence: nil
+        )
+    }
+
     func refreshReportPreview(
         category: ReportCategory,
         format: ReportFormat,
@@ -1988,11 +2165,12 @@ final class WorkspaceModel {
                         scanPhaseSummary: context.scanPhaseSummary
                     )
                     let cancelCheck: @Sendable () -> Bool = { Task.isCancelled }
-                    let progress: @Sendable (Double, String) -> Void = { progress, message in
+                    let progress: StreamingInventoryProgressHandler = { progress, _, _, message in
                         Task { @MainActor in
                             self.reportExportPhase = .running(progress: progress, message: message)
                         }
                     }
+                    let rowEstimate = try await context.database.countComparisonSubtreeRecords(under: request.anchorNodeID)
                     let result: StreamingInventoryExportResult
                     if format == .csv {
                         result = try await ReportStreamingInventoryExporter.exportCSV(
@@ -2002,6 +2180,7 @@ final class WorkspaceModel {
                             privacy: privacy,
                             destinationURL: destinationURL,
                             indexIsComplete: context.indexIsComplete,
+                            totalEstimate: rowEstimate,
                             isCancelled: cancelCheck,
                             progress: progress
                         )
@@ -2013,6 +2192,7 @@ final class WorkspaceModel {
                             privacy: privacy,
                             destinationURL: destinationURL,
                             indexIsComplete: context.indexIsComplete,
+                            totalEstimate: rowEstimate,
                             isCancelled: cancelCheck,
                             progress: progress
                         )
@@ -2113,10 +2293,17 @@ final class WorkspaceModel {
         if category == .timeline, comparison == nil { throw ReportError.missingComparison }
 
         let token = try await indexStore.database(for: rootID).indexBuildToken() ?? ""
-        let intelligenceCache = FolderIntelligenceCache()
-        let intel = try intelligenceCache.load(rootID: rootID, nodeID: anchorNodeID, buildToken: token)
-        let deepCache = DeepScanCache()
-        let deep = try deepCache.load(rootID: rootID, folderNodeID: anchorNodeID, buildToken: token)
+        let intel: FolderIntelligenceReport?
+        let deep: DeepScanReport?
+        if category == .detailedInventory {
+            intel = nil
+            deep = nil
+        } else {
+            let intelligenceCache = FolderIntelligenceCache()
+            intel = try intelligenceCache.load(rootID: rootID, nodeID: anchorNodeID, buildToken: token)
+            let deepCache = DeepScanCache()
+            deep = try deepCache.load(rootID: rootID, folderNodeID: anchorNodeID, buildToken: token)
+        }
 
         return ReportExportRequest(
             category: category,
@@ -2126,8 +2313,8 @@ final class WorkspaceModel {
             sections: sections,
             privacy: privacy,
             comparisonResult: comparison,
-            intelligenceReport: intel ?? folderIntelligenceReport,
-            deepScanReport: deep ?? deepScanReport,
+            intelligenceReport: intel ?? (category == .detailedInventory ? nil : folderIntelligenceReport),
+            deepScanReport: deep ?? (category == .detailedInventory ? nil : deepScanReport),
             aiExplanation: privacy.includeAIExplanations ? aiExplanation : nil
         )
     }

@@ -42,4 +42,23 @@ final class ExplorerSectionSmokeTests: XCTestCase {
         XCTAssertEqual(model.selectedSection, .explorer)
         XCTAssertNotNil(hosting)
     }
+
+    func testExportSetupSheetHostsWithoutTrap() async throws {
+        let storage = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PathAtlasExportSheet-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: storage) }
+        setenv("PATHATLAS_STORAGE_ROOT", storage.path, 1)
+        defer { unsetenv("PATHATLAS_STORAGE_ROOT") }
+
+        let model = WorkspaceModel()
+        let rootID = UUID()
+        model.presentExplorerInventoryExportSetup(rootID: rootID)
+        XCTAssertTrue(model.explorerInventoryExport.isSetupSheetPresented)
+
+        let sheet = ExplorerInventoryExportSetupSheet().environment(model)
+        let hosting = NSHostingView(rootView: sheet.frame(width: 520, height: 400))
+        hosting.layoutSubtreeIfNeeded()
+        XCTAssertNotNil(hosting)
+    }
 }
