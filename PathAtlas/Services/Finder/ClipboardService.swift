@@ -2,8 +2,9 @@ import AppKit
 
 enum ClipboardService {
     @MainActor
-    static func copyText(_ text: String) {
+    @discardableResult
+    static func copyText(_ text: String) -> Bool {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        return NSPasteboard.general.setString(text, forType: .string)
     }
 }

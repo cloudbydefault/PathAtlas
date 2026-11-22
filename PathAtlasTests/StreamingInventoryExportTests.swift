@@ -15,7 +15,7 @@ final class StreamingInventoryExportTests: XCTestCase {
             destinationURL: out,
             indexIsComplete: true,
             isCancelled: { false },
-            progress: { _, _ in }
+            progress: { _, _, _, _ in }
         )
         let lines = try String(contentsOf: out, encoding: .utf8).split(separator: "\n", omittingEmptySubsequences: true)
         XCTAssertGreaterThan(lines.count, 2)
@@ -41,7 +41,7 @@ final class StreamingInventoryExportTests: XCTestCase {
                     let n = counter.increment()
                     return n > 40
                 },
-                progress: { _, _ in }
+                progress: { _, _, _, _ in }
             )
             XCTFail("expected cancellation")
         } catch ReportError.cancelled {
@@ -62,7 +62,7 @@ final class StreamingInventoryExportTests: XCTestCase {
             destinationURL: out,
             indexIsComplete: false,
             isCancelled: { false },
-            progress: { _, _ in }
+            progress: { _, _, _, _ in }
         )
         XCTAssertTrue(result.warnings.contains(where: { $0.localizedCaseInsensitiveContains("incomplete") }))
     }
@@ -81,7 +81,7 @@ final class StreamingInventoryExportTests: XCTestCase {
             destinationURL: out,
             indexIsComplete: true,
             isCancelled: { false },
-            progress: { _, _ in }
+            progress: { _, _, _, _ in }
         )
         XCTAssertFalse(result.truncated)
         XCTAssertEqual(result.totalRows, fileCount)
@@ -123,7 +123,7 @@ final class StreamingInventoryExportTests: XCTestCase {
             destinationURL: out,
             indexIsComplete: true,
             isCancelled: { false },
-            progress: { _, _ in }
+            progress: { _, _, _, _ in }
         )
         XCTAssertFalse(result.truncated)
         XCTAssertGreaterThanOrEqual(result.totalRows, 320)
@@ -162,7 +162,7 @@ final class StreamingInventoryExportTests: XCTestCase {
             destinationURL: out,
             indexIsComplete: true,
             isCancelled: { false },
-            progress: { _, _ in }
+            progress: { _, _, _, _ in }
         )
         let data = try Data(contentsOf: out)
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]

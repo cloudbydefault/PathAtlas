@@ -862,4 +862,48 @@ actor SQLiteIndexDatabase {
     private var errorMessage: String {
         String(cString: sqlite3_errmsg(db))
     }
+
+    /// Fast flat inventory seeding for large export regression tests (metadata only).
+    func seedSyntheticFlatFileInventory(
+        under parentNodeID: Int64,
+        absoluteRootPath: String,
+        fileCount: Int
+    ) async throws {
+        try open()
+        try exec("PRAGMA synchronous = OFF;")
+        try exec("PRAGMA journal_mode = MEMORY;")
+        let root = rootID.uuidString
+        let ref = Date().timeIntervalSinceReferenceDate
+        let escapedRoot = absoluteRootPath.replacingOccurrences(of: "'", with: "''")
+        let batchSize = 5_000
+        var offset = 0
+        while offset < fileCount {
+            let take = min(batchSize, fileCount - offset)
+            let start = offset + 1
+            let end = offset + take
+            let sql = """
+            WITH RECURSIVE cnt(x) AS (
+                SELECT \(start) UNION ALL SELECT x + 1 FROM cnt WHERE x < \(end)
+            )
+            INSERT INTO nodes (
+                root_id, parent_id, name, relative_path, absolute_path, kind, extension,
+                logical_size, allocated_size, modification_date
+            )
+            SELECT
+                '\(root)',
+                \(parentNodeID),
+                'file-' || x || '.txt',
+                'batch-' || (x / 1000) || '/file-' || x || '.txt',
+                '\(escapedRoot)/batch-' || (x / 1000) || '/file-' || x || '.txt',
+                \(IndexedNodeKind.file.rawValue),
+                'txt',
+                4,
+                4096,
+                \(ref)
+            FROM cnt;
+            """
+            try exec(sql)
+            offset += take
+        }
+    }
 }

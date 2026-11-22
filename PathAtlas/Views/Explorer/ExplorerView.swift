@@ -147,6 +147,9 @@ struct ExplorerView: View {
                 ExplorerUnderstandSheet(rootID: rootID)
             }
         }
+        .sheet(isPresented: $workspaceModel.explorerInventoryExport.isSheetPresented) {
+            ExplorerInventoryExportSheet()
+        }
         .task(id: summaryRefreshKey) {
             folderSummary = await workspaceModel.loadExplorerFolderSummary(rootID: activeRootID)
         }

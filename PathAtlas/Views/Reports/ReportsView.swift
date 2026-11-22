@@ -206,21 +206,21 @@ struct ReportsView: View {
     }
 
     private func presentSavePanel() {
-        let panel = NSSavePanel()
-        panel.canCreateDirectories = true
-        panel.nameFieldStringValue = defaultFilename
-        panel.allowedContentTypes = [exportContentType]
-        panel.begin { response in
-            guard response == .OK, let url = panel.url else { return }
-            Task {
-                await workspaceModel.exportReport(
-                    to: url,
-                    category: category,
-                    format: format,
-                    sections: sections,
-                    privacy: privacy
-                )
-            }
+        let config = ReportSavePanelConfiguration(
+            defaultFilename: defaultFilename,
+            allowedContentType: exportContentType,
+            title: "Export Report",
+            message: "Choose where to save the report."
+        )
+        Task {
+            guard let url = await ReportSavePanelService.presentSavePanel(config) else { return }
+            await workspaceModel.exportReport(
+                to: url,
+                category: category,
+                format: format,
+                sections: sections,
+                privacy: privacy
+            )
         }
     }
 

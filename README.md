@@ -22,7 +22,7 @@ Standard Mac folders (Desktop, Documents, Downloads, Pictures, Movies and Music)
 
 ![PathAtlas V1 — Home dashboard with My Folders and quick actions](screenshots/01-v1-home.png)
 
-*Actual PathAtlas v1.0.0-beta.1 macOS screenshot supplied by the app owner. The Home screen shows folder shortcuts and quick actions; no personal file inventory is displayed.*
+Approved V1 Home screenshot (fictional demo workspace only — no personal paths or file inventories).
 
 ## Requirements & local development
 

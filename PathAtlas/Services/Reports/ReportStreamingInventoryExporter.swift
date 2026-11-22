@@ -6,6 +6,8 @@ struct StreamingInventoryExportResult: Sendable, Equatable {
     let warnings: [String]
 }
 
+typealias StreamingInventoryProgressHandler = @Sendable (_ fraction: Double, _ processed: Int, _ total: Int, _ status: String) -> Void
+
 enum ReportStreamingInventoryExporter: Sendable {
     private static let batchSize = 512
     private static let encoder: JSONEncoder = {
@@ -23,7 +25,7 @@ enum ReportStreamingInventoryExporter: Sendable {
         destinationURL: URL,
         indexIsComplete: Bool,
         isCancelled: @Sendable () -> Bool,
-        progress: @Sendable (Double, String) -> Void
+        progress: StreamingInventoryProgressHandler
     ) async throws -> StreamingInventoryExportResult {
         let temp = destinationURL.deletingPathExtension().appendingPathExtension("pathatlas-export.tmp")
         if FileManager.default.fileExists(atPath: temp.path) {
@@ -44,11 +46,12 @@ enum ReportStreamingInventoryExporter: Sendable {
 
         let totalEstimate = try await database.countComparisonSubtreeRecords(under: anchorNodeID)
         var written = 0
+        let provider = ReportDataProvider()
 
         do {
             try await database.forEachComparisonSubtreeRecord(under: anchorNodeID, batchSize: batchSize) { record in
                 if isCancelled() { throw ReportError.cancelled }
-                let row = ReportDataProvider().mapRecord(record, privacy: privacy)
+                let row = provider.mapRecord(record, privacy: privacy)
                 if !privacy.includeHiddenFiles && row.isHidden { return }
                 let line = ReportCSVFormatting.row([
                     row.displayPath,
@@ -60,9 +63,9 @@ enum ReportStreamingInventoryExporter: Sendable {
                 ]) + "\n"
                 try handle.write(contentsOf: Data(line.utf8))
                 written += 1
-                if written % batchSize == 0 {
-                    let p = totalEstimate > 0 ? min(0.95, Double(written) / Double(totalEstimate)) : 0.5
-                    progress(p, "Exported \(written.formatted()) rows…")
+                if written % batchSize == 0 || written == totalEstimate {
+                    let p = totalEstimate > 0 ? min(0.98, Double(written) / Double(totalEstimate)) : 0.5
+                    progress(p, written, totalEstimate, "Writing CSV")
                 }
             }
         } catch {
@@ -71,9 +74,10 @@ enum ReportStreamingInventoryExporter: Sendable {
         }
 
         try handle.close()
+        progress(0.99, written, totalEstimate, "Finalizing file on disk")
         try ReportExportService.publishAtomically(tempFile: temp, to: destinationURL)
 
-        progress(1.0, "Export complete — \(written.formatted()) rows")
+        progress(1.0, written, totalEstimate, "Complete")
         return StreamingInventoryExportResult(totalRows: written, truncated: false, warnings: warnings)
     }
 
@@ -85,7 +89,7 @@ enum ReportStreamingInventoryExporter: Sendable {
         destinationURL: URL,
         indexIsComplete: Bool,
         isCancelled: @Sendable () -> Bool,
-        progress: @Sendable (Double, String) -> Void
+        progress: StreamingInventoryProgressHandler
     ) async throws -> StreamingInventoryExportResult {
         let temp = destinationURL.deletingPathExtension().appendingPathExtension("pathatlas-export.tmp")
         if FileManager.default.fileExists(atPath: temp.path) {
@@ -124,9 +128,9 @@ enum ReportStreamingInventoryExporter: Sendable {
                 first = false
                 try handle.write(contentsOf: Data((prefix + rowJSON).utf8))
                 written += 1
-                if written % batchSize == 0 {
-                    let p = totalEstimate > 0 ? min(0.95, Double(written) / Double(totalEstimate)) : 0.5
-                    progress(p, "Exported \(written.formatted()) rows…")
+                if written % batchSize == 0 || written == totalEstimate {
+                    let p = totalEstimate > 0 ? min(0.98, Double(written) / Double(totalEstimate)) : 0.5
+                    progress(p, written, totalEstimate, "Writing JSON")
                 }
             }
         } catch {
@@ -137,9 +141,10 @@ enum ReportStreamingInventoryExporter: Sendable {
         let footer = "],\"totalListed\":\(written)}"
         try handle.write(contentsOf: Data(footer.utf8))
         try handle.close()
+        progress(0.99, written, totalEstimate, "Finalizing file on disk")
         try ReportExportService.publishAtomically(tempFile: temp, to: destinationURL)
 
-        progress(1.0, "Export complete — \(written.formatted()) rows")
+        progress(1.0, written, totalEstimate, "Complete")
         return StreamingInventoryExportResult(totalRows: written, truncated: false, warnings: warnings)
     }
 
